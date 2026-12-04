@@ -20,18 +20,23 @@ services:
       - key: NEXORA_JWT_SECRET
         generateValue: true
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: nexora-db
+          property: connectionString
       - key: STRIPE_SECRET_KEY
         sync: false
       - key: STRIPE_PRICE_ID
         sync: false
       - key: STRIPE_WEBHOOK_SECRET
         sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY
-        sync: false
       - key: AI_PROVIDER
         value: puter
       - key: AI_API_KEY
         sync: false
+
+databases:
+  - name: nexora-db
+    databaseName: nexora
+    user: nexora
+    plan: free
+    postgresMajorVersion: "18"
