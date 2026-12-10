@@ -77,6 +77,8 @@ O CORS em produção só libera a origem exata definida em `FRONTEND_ORIGIN` (ma
 
 O valor de `NEXORA_JWT_SECRET` deve ser criado somente no painel do Render. Não publique segredos no repositório.
 
+Quando o banco estiver no Supabase, configure `DATABASE_URL` no painel do Render usando a conexão **Session Pooler** do Supabase (porta `5432`). O endereço direto do banco Supabase pode resolver para IPv6, que não tem saída suportada pelo Render, causando `ENETUNREACH`. No Session Pooler, use o host e o usuário fornecidos em Supabase → Connect → Session Pooler; mantenha a senha somente como variável secreta no Render. O `render.yaml` deixa essa variável fora do Blueprint para preservar o valor configurado no painel.
+
 A API possui autenticação em `/api/auth`, dashboard e projetos protegidos por JWT, clientes, busca global e auditoria. A Fase 3 adiciona CRUDs protegidos para produtos, categorias, locais, fornecedores, compras, contas a pagar/receber, transações, centros de custo, funcionários, equipamentos, contratos, orçamentos, documentos, agenda, notificações e manutenção.
 
 ## Fase 4
