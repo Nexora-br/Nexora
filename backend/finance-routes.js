@@ -263,6 +263,25 @@ function createFinanceRoutes({ db, auth, requireRole, audit, id }) {
     } catch (error) { console.error('Finance close statement:', error); response.status(500).json({ error: 'Não foi possível encerrar a conciliação.' }) }
   })
 
+  router.get('/api/finance/reports/accounts', ...finance, async (request, response) => {
+    try {
+      const kind = String(request.query.kind || 'abertas')
+      const where = ['a.company_id = ?']
+      const params = [request.user.company_id]
+      if (kind === 'abertas') where.push("a.status NOT IN ('PAGA', 'CANCELADA')")
+      if (kind === 'pagas') where.push("a.status = 'PAGA'")
+      if (kind === 'credor' && request.query.supplier_id) { where.push('a.supplier_id = ?'); params.push(request.query.supplier_id) }
+      if (kind === 'data' || kind === 'credor' || kind === 'abertas' || kind === 'pagas') {
+        if (request.query.from) { if (!validDate(request.query.from)) return response.status(400).json({ error: 'Data inicial inválida.' }); where.push('a.due_date >= ?'); params.push(request.query.from) }
+        if (request.query.to) { if (!validDate(request.query.to)) return response.status(400).json({ error: 'Data final inválida.' }); where.push('a.due_date <= ?'); params.push(request.query.to) }
+      }
+      if (kind === 'duplicados') where.push("a.document_number IS NOT NULL AND TRIM(a.document_number) <> '' AND EXISTS (SELECT 1 FROM accounts_payable other WHERE other.company_id = a.company_id AND other.id <> a.id AND COALESCE(other.supplier_id, '') = COALESCE(a.supplier_id, '') AND lower(trim(other.document_number)) = lower(trim(a.document_number)))")
+      const rows = await db.all(`SELECT a.*, s.trade_name AS supplier_name, s.legal_name AS supplier_legal_name, COALESCE((SELECT SUM(x.amount) FROM account_settlements x WHERE x.company_id = a.company_id AND x.account_type = 'PAGAR' AND x.account_id = a.id), 0) AS settled_amount FROM accounts_payable a LEFT JOIN suppliers s ON s.id = a.supplier_id AND s.company_id = a.company_id WHERE ${where.join(' AND ')} ORDER BY a.due_date, a.created_at`, params)
+      for (const row of rows) row.open_amount = Math.max(0, Number(row.amount || 0) + Number(row.interest || 0) + Number(row.fine || 0) - Number(row.discount || 0) - Number(row.settled_amount || 0))
+      response.json({ kind, rows, total: rows.reduce((sum, row) => sum + Number(kind === 'abertas' ? row.open_amount : row.amount || 0), 0) })
+    } catch (error) { console.error('Finance accounts report:', error); response.status(500).json({ error: 'Não foi possível consultar o relatório financeiro.' }) }
+  })
+
   router.get('/api/finance/reports/reconciled', ...finance, async (request, response) => {
     try {
       const { from, to } = request.query
