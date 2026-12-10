@@ -206,7 +206,7 @@ function AppNew() {
         const result = await response.json()
         if (!response.ok) throw new Error(result.error || 'Não foi possível verificar a assinatura da empresa.')
         if (!current) return
-        const active = result.subscription?.status === 'ATIVA'
+        const active = result.billing_exempt === true || result.subscription?.status === 'ATIVA'
         if (active) window.history.replaceState(null, '', window.location.pathname)
         setBillingGate({ token: session.token, loading: false, active, error: '' })
         if (!active && returnedFromCheckout && attempts < 10) {

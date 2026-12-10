@@ -193,10 +193,10 @@ function createEmployeeRoutes({ db, auth, requirePermission, audit, uploadRoot, 
         db.all('SELECT * FROM employee_documents WHERE employee_id = ? AND company_id = ? ORDER BY created_at DESC', [record.id, request.user.company_id]),
         db.all('SELECT * FROM employee_employment_history WHERE employee_id = ? AND company_id = ? ORDER BY start_date DESC, created_at DESC', [record.id, request.user.company_id]),
         db.all('SELECT * FROM employee_document_folders WHERE employee_id = ? AND company_id = ? ORDER BY name ASC', [record.id, request.user.company_id]),
-        db.all('SELECT id, nr_code, course_name, workload_hours, issue_date, expires_at, folder_id, created_at FROM safety_certificates WHERE employee_id = ? AND company_id = ? ORDER BY issue_date DESC, created_at DESC', [record.id, request.user.company_id]),
+        db.all('SELECT id, nr_code, course_name, workload_hours, course_start_date, course_end_date, issue_date, expires_at, folder_id, created_at FROM safety_certificates WHERE employee_id = ? AND company_id = ? ORDER BY issue_date DESC, created_at DESC', [record.id, request.user.company_id]),
       ])
       const employeeDocuments = documents.map(publicDocument)
-      const certificateDocuments = certificates.map((certificate) => ({ id: `certificate-${certificate.id}`, safety_certificate_id: certificate.id, category: 'CERTIFICADO', name: `${certificate.nr_code} - ${certificate.course_name}.pdf`, file_size: 0, mime_type: 'application/pdf', issue_date: certificate.issue_date, expires_at: certificate.expires_at, folder_id: certificate.folder_id, created_at: certificate.created_at }))
+      const certificateDocuments = certificates.map((certificate) => ({ id: `certificate-${certificate.id}`, safety_certificate_id: certificate.id, category: 'CERTIFICADO', name: `${certificate.nr_code} - ${certificate.course_name}.pdf`, file_size: 0, mime_type: 'application/pdf', course_start_date: certificate.course_start_date, course_end_date: certificate.course_end_date, issue_date: certificate.issue_date, expires_at: certificate.expires_at, folder_id: certificate.folder_id, created_at: certificate.created_at }))
       response.json({ ...employeeForUser(record, request.user), documents: [...employeeDocuments, ...certificateDocuments], employment_history: employmentHistory, folders })
     } catch { response.status(500).json({ error: 'Não foi possível carregar o cadastro do funcionário.' }) }
   })

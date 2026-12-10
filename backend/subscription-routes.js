@@ -13,14 +13,18 @@ function addOneMonth(value) {
   return date.toISOString()
 }
 
-function createSubscriptionRoutes({ express, db, auth, requirePermission, requireRole, audit, id, enabled, stripe, stripePriceId, frontendOrigin }) {
+function createSubscriptionRoutes({ express, db, auth, requirePermission, requireRole, audit, id, enabled, stripe, stripePriceId, frontendOrigin, isBillingExemptCompany = async () => false }) {
   const router = express.Router()
   const requireSimulator = (_request, response, next) => enabled()
     ? next()
     : response.status(404).json({ error: 'O simulador de assinaturas está desativado neste ambiente.' })
-  const requireBilling = (_request, response, next) => enabled() || stripe
-    ? next()
-    : response.status(404).json({ error: 'A cobrança de assinaturas não está configurada.' })
+  const requireBilling = async (request, response, next) => {
+    if (enabled() || stripe) return next()
+    try {
+      if (await isBillingExemptCompany(request.user.company_id)) return next()
+      return response.status(404).json({ error: 'A cobrança de assinaturas não está configurada.' })
+    } catch (error) { console.error(error); return response.status(503).json({ error: 'Não foi possível verificar a isenção de cobrança.' }) }
+  }
 
   async function currentSubscription(companyId) {
     const subscription = await db.get('SELECT id, company_id, plan, status, amount, payment_method, subscribed_at, next_charge_at, cancelled_at, created_at, updated_at FROM subscriptions WHERE company_id = ?', [companyId])
@@ -66,11 +70,12 @@ function createSubscriptionRoutes({ express, db, auth, requirePermission, requir
   }
 
   router.get('/api/subscription', auth, requireBilling, async (request, response) => {
-    try { response.json(await responseData(request.user.company_id)) } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível carregar a assinatura.' }) }
+    try { response.json({ ...await responseData(request.user.company_id), billing_exempt: await isBillingExemptCompany(request.user.company_id) }) } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível carregar a assinatura.' }) }
   })
 
   router.post('/api/subscription/stripe-checkout', auth, requireRole('ADMINISTRADOR'), async (request, response) => {
     try {
+      if (await isBillingExemptCompany(request.user.company_id)) return response.status(409).json({ error: 'Esta empresa tem acesso gratuito e não precisa iniciar uma assinatura.' })
       if (!stripe) return response.status(503).json({ error: 'Configure STRIPE_SECRET_KEY no servidor para ativar o Checkout.' })
       if (!stripePriceId || stripePriceId === 'price_...') return response.status(503).json({ error: 'Configure STRIPE_PRICE_ID com o preço mensal do Nexora Pro.' })
       const price = await stripe.prices.retrieve(stripePriceId)
@@ -125,6 +130,7 @@ function createSubscriptionRoutes({ express, db, auth, requirePermission, requir
 
   router.post('/api/subscription/checkout', auth, requireRole('ADMINISTRADOR'), requireSimulator, async (request, response) => {
     try {
+      if (await isBillingExemptCompany(request.user.company_id)) return response.status(409).json({ error: 'Esta empresa tem acesso gratuito e não precisa iniciar uma assinatura.' })
       const method = String(request.body?.method || '').toUpperCase()
       if (!PAYMENT_METHODS.has(method)) return response.status(400).json({ error: 'Escolha cartão, PIX ou boleto para a simulação.' })
       const companyId = request.user.company_id

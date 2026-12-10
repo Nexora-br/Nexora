@@ -32,6 +32,20 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
     } catch { response.status(500).json({ error: 'Não foi possível carregar os funcionários.' }) }
   })
 
+  router.post('/api/safety/employees', ...permission('create'), async (request, response) => {
+    const name = String(request.body?.name || '').trim()
+    const document = String(request.body?.document || '').trim()
+    if (!name || name.length > 160 || document.length > 20) return response.status(400).json({ error: 'Informe o nome e confira o CPF.' })
+    try {
+      if (document && await db.get('SELECT id FROM employees WHERE company_id = ? AND document = ?', [request.user.company_id, document])) return response.status(409).json({ error: 'Já existe um funcionário cadastrado com este CPF.' })
+      const id = require('crypto').randomUUID()
+      await db.run('INSERT INTO employees (id, company_id, name, document, job_title, department, status) VALUES (?, ?, ?, ?, ?, ?, ?)', [id, request.user.company_id, name, document || null, String(request.body?.job_title || '').trim() || null, String(request.body?.department || '').trim() || null, 'ATIVO'])
+      const employee = await db.get('SELECT id, name, document, job_title, department, status FROM employees WHERE id = ? AND company_id = ?', [id, request.user.company_id])
+      await audit(request.user, 'CADASTRO_RAPIDO', 'FUNCIONARIOS', id, null, employee)
+      response.status(201).json(employee)
+    } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível cadastrar o funcionário.' }) }
+  })
+
   router.get('/api/safety/certificates', ...permission('view'), async (request, response) => {
     try {
       const rows = await db.all('SELECT c.*, e.name AS employee_name, e.document AS employee_document FROM safety_certificates c JOIN employees e ON e.id = c.employee_id AND e.company_id = c.company_id WHERE c.company_id = ? ORDER BY c.issue_date DESC, c.created_at DESC', [request.user.company_id])
@@ -41,13 +55,13 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
 
   router.post('/api/safety/certificates', ...permission('create'), async (request, response) => {
     const employeeId = String(request.body?.employee_id || '')
-    const issueDate = String(request.body?.issue_date || '')
-    const expiresAt = request.body?.expires_at ? String(request.body.expires_at) : null
+    const fallbackIssueDate = String(request.body?.issue_date || '')
+    const fallbackExpiresAt = request.body?.expires_at ? String(request.body.expires_at) : null
     const technicalEmployee = await db.get("SELECT name FROM employees WHERE company_id = ? AND status = 'ATIVO' AND LOWER(COALESCE(job_title, '')) LIKE '%seguran%' ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END, name LIMIT 1", [request.user.company_id, request.user.id])
     const instructorName = String(technicalEmployee?.name || request.user.name || '').trim().slice(0, 160)
     const instructorRegistration = null
     const certificates = Array.isArray(request.body?.certificates) ? request.body.certificates : []
-    if (!employeeId || !validDate(issueDate) || (expiresAt && !validDate(expiresAt)) || !instructorName || !certificates.length || certificates.length > nrCatalog.length) return response.status(400).json({ error: 'Confira o funcionário, as datas e as NRs selecionadas.' })
+    if (!employeeId || !instructorName || !certificates.length || certificates.length > nrCatalog.length) return response.status(400).json({ error: 'Confira o funcionário e as NRs selecionadas.' })
     const employee = await db.get('SELECT id, name FROM employees WHERE id = ? AND company_id = ?', [employeeId, request.user.company_id])
     if (!employee) return response.status(404).json({ error: 'Funcionário não encontrado nesta empresa.' })
     const unique = new Set()
@@ -56,9 +70,13 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
       const nrCode = String(item?.nr_code || '').toUpperCase()
       const courseName = catalog.get(nrCode)
       const hours = Number(item?.workload_hours)
-      if (!courseName || unique.has(nrCode) || !Number.isFinite(hours) || hours <= 0 || hours > 1000) return response.status(400).json({ error: 'Uma NR ou carga horária selecionada é inválida.' })
+      const courseStartDate = String(item?.course_start_date || fallbackIssueDate)
+      const courseEndDate = String(item?.course_end_date || fallbackIssueDate)
+      const issueDate = String(item?.issue_date || fallbackIssueDate || courseEndDate)
+      const expiresAt = item?.expires_at ? String(item.expires_at) : fallbackExpiresAt
+      if (!courseName || unique.has(nrCode) || !validDate(courseStartDate) || !validDate(courseEndDate) || courseStartDate > courseEndDate || !validDate(issueDate) || issueDate < courseEndDate || (expiresAt && (!validDate(expiresAt) || expiresAt < issueDate)) || !Number.isFinite(hours) || hours <= 0 || hours > 1000) return response.status(400).json({ error: 'Confira o período, a emissão, a validade e a carga horária de cada certificado.' })
       unique.add(nrCode)
-      items.push({ nrCode, courseName, hours, content: courseName })
+      items.push({ nrCode, courseName, hours, courseStartDate, courseEndDate, issueDate, expiresAt, content: courseName })
     }
     try {
       const created = []
@@ -67,7 +85,7 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
         if (!certificateFolder) { const folderId = require('crypto').randomUUID(); await db.run('INSERT INTO employee_document_folders (id, company_id, employee_id, parent_id, name, created_by) VALUES (?, ?, ?, NULL, ?, ?)', [folderId, request.user.company_id, employee.id, 'Certificados', request.user.id]); certificateFolder = { id: folderId } }
         for (const item of items) {
           const id = require('crypto').randomUUID()
-          await db.run('INSERT INTO safety_certificates (id, company_id, employee_id, nr_code, course_name, workload_hours, issue_date, expires_at, instructor_name, instructor_registration, content, issued_by, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, request.user.company_id, employee.id, item.nrCode, item.courseName, item.hours, issueDate, expiresAt, instructorName, instructorRegistration, item.content, request.user.id, certificateFolder.id])
+          await db.run('INSERT INTO safety_certificates (id, company_id, employee_id, nr_code, course_name, workload_hours, course_start_date, course_end_date, issue_date, expires_at, instructor_name, instructor_registration, content, issued_by, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, request.user.company_id, employee.id, item.nrCode, item.courseName, item.hours, item.courseStartDate, item.courseEndDate, item.issueDate, item.expiresAt, instructorName, instructorRegistration, item.content, request.user.id, certificateFolder.id])
           created.push(await db.get('SELECT c.*, e.name AS employee_name, e.document AS employee_document FROM safety_certificates c JOIN employees e ON e.id = c.employee_id AND e.company_id = c.company_id WHERE c.id = ? AND c.company_id = ?', [id, request.user.company_id]))
         }
       })
@@ -92,26 +110,45 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
       pdf.addPage({ size: 'A4', layout: 'landscape', margin: 0 })
       const pageWidth = pdf.page.width
       const pageHeight = pdf.page.height
-      pdf.image(path.join(__dirname, 'assets', 'certificate-template.png'), 0, 0, { width: pageWidth, height: pageHeight })
-      const scaleX = pageWidth / 2000
-      const scaleY = pageHeight / 1414
-      pdf.image(path.join(__dirname, 'assets', 'certificate-medal-center.png'), 176 * scaleX, 189 * scaleY, { width: 138 * scaleX, height: 138 * scaleY })
+      const forest = '#285b49'
+      const gold = '#b47b25'
+      const ink = '#18342d'
+      const muted = '#64766d'
+      const company = certificate.company_name || certificate.legal_name
       const fullDate = dateLong(certificate.issue_date)
       const site = companySite(certificate)
-      const narrative = `Certificamos que ${certificate.employee_name} concluiu com aproveitamento satisfatório o “Curso básico de ${certificate.nr_code}, ${certificate.course_name}”, realizado no dia ${fullDate} nas dependências do estabelecimento ${site}, ${fullDate}.`
-      // The white fields cover the editable placeholders in the supplied artwork.
-      pdf.fillColor('#fbfbfc').rect(92, 322, pageWidth - 184, 91).fill()
-      const narrativeWidth = pageWidth - 206
-      let bodySize = 13.4
-      pdf.font('Helvetica')
-      while (bodySize > 11 && pdf.heightOfString(narrative, { width: narrativeWidth, fontSize: bodySize, lineGap: 2 }) > 78) bodySize -= 0.4
-      pdf.fillColor('#152638').fontSize(bodySize).text(narrative, 103, 330, { width: narrativeWidth, height: 78, align: 'center', lineGap: 2, paragraphGap: 0 })
-      pdf.fillColor('#fbfbfc').rect(187, 425, 215, 60).fill()
-      pdf.fillColor('#fbfbfc').rect(423, 420, 235, 69).fill()
-      pdf.fillColor('#173d62')
-      pdf.font('Helvetica-Bold').fillColor('#523815').fontSize(12).text(certificate.nr_code, 73, 101, { width: 60, align: 'center', lineBreak: false })
-      drawCenteredFit(pdf, certificate.company_name || certificate.legal_name, 190, 443, 220, 15, 9)
-      drawCenteredFit(pdf, certificate.instructor_name, 428, 439, 225, 14, 9)
+      const title = certificate.nr_code === 'NR-33' ? 'CERTIFICADO DE CAPACITAÇÃO — NR-33' : certificate.nr_code === 'NR-35' ? 'CERTIFICADO DE CAPACITAÇÃO — NR-35' : 'CERTIFICADO DE TREINAMENTO'
+      const margin = 24
+      pdf.rect(0, 0, pageWidth, pageHeight).fill('#fcfaf4')
+      pdf.lineWidth(2.3).strokeColor(forest).rect(margin, margin, pageWidth - margin * 2, pageHeight - margin * 2).stroke()
+      pdf.lineWidth(0.8).strokeColor(gold).rect(margin + 8, margin + 8, pageWidth - (margin + 8) * 2, pageHeight - (margin + 8) * 2).stroke()
+      pdf.lineWidth(0.45).strokeColor('#b7c5b9').rect(margin + 13, margin + 13, pageWidth - (margin + 13) * 2, pageHeight - (margin + 13) * 2).stroke()
+      // Small gold corner rules echo the framed paper certificate in the reference.
+      const corners = [[42, 42, 1, 1], [pageWidth - 42, 42, -1, 1], [42, pageHeight - 42, 1, -1], [pageWidth - 42, pageHeight - 42, -1, -1]]
+      pdf.lineWidth(1.5).strokeColor(gold)
+      for (const [x, y, dx, dy] of corners) pdf.moveTo(x, y + dy * 17).lineTo(x, y).lineTo(x + dx * 17, y).stroke()
+      pdf.image(path.join(__dirname, '..', 'frontend', 'public', 'logo_sem_fundo.png'), pageWidth / 2 - 52, 42, { fit: [104, 42], align: 'center', valign: 'center' })
+      pdf.font('Helvetica-Bold').fontSize(8).fillColor(muted).text('CERTIFICADO DE CONCLUSÃO', 0, 96, { width: pageWidth, align: 'center', characterSpacing: 2 })
+      drawCenteredFit(pdf, title, 55, 115, pageWidth - 110, 23, 15)
+      pdf.font('Helvetica').fontSize(12).fillColor(muted).text('Certificamos que', 0, 162, { width: pageWidth, align: 'center' })
+      drawCenteredFit(pdf, certificate.employee_name, 54, 184, pageWidth - 108, 32, 20)
+      pdf.font('Helvetica').fontSize(10).fillColor(muted).text(`CPF ${certificate.employee_document || 'não informado'}`, 0, 222, { width: pageWidth, align: 'center' })
+      pdf.moveTo(pageWidth * 0.32, 242).lineTo(pageWidth * 0.68, 242).lineWidth(0.7).strokeColor('#d8c69f').stroke()
+      const period = certificate.course_start_date && certificate.course_end_date ? `${dateLong(certificate.course_start_date)} a ${dateLong(certificate.course_end_date)}` : fullDate
+      const paragraph = `concluiu com aproveitamento o treinamento de ${certificate.course_name}, em conformidade com a ${certificate.nr_code}, com carga horária de ${certificate.workload_hours} horas. O curso ocorreu no período de ${period}${site ? `, nas dependências de ${site}` : ''}.`
+      pdf.font('Helvetica').fontSize(12).fillColor(ink).text(paragraph, 105, 258, { width: pageWidth - 210, align: 'center', lineGap: 5 })
+      pdf.font('Helvetica').fontSize(10).fillColor(muted).text(`Emitido em ${fullDate}${certificate.expires_at ? `  •  Válido até ${dateLong(certificate.expires_at)}` : ''}`, 0, 351, { width: pageWidth, align: 'center' })
+      const signatureY = 424
+      const signatureWidth = 180
+      const signatureGap = 48
+      const signatureLeft = (pageWidth - signatureWidth * 2 - signatureGap) / 2
+      pdf.moveTo(signatureLeft, signatureY).lineTo(signatureLeft + signatureWidth, signatureY).lineWidth(0.75).strokeColor('#72867a').stroke()
+      pdf.moveTo(signatureLeft + signatureWidth + signatureGap, signatureY).lineTo(signatureLeft + signatureWidth * 2 + signatureGap, signatureY).stroke()
+      pdf.font('Helvetica-Bold').fontSize(9).fillColor(ink).text(certificate.instructor_name, signatureLeft, signatureY + 9, { width: signatureWidth, align: 'center' })
+      pdf.font('Helvetica').fontSize(8).fillColor(muted).text('Instrutor(a) responsável', signatureLeft, signatureY + 22, { width: signatureWidth, align: 'center' })
+      pdf.font('Helvetica-Bold').fontSize(9).fillColor(ink).text(company, signatureLeft + signatureWidth + signatureGap, signatureY + 9, { width: signatureWidth, align: 'center' })
+      pdf.font('Helvetica').fontSize(8).fillColor(muted).text('Empresa', signatureLeft + signatureWidth + signatureGap, signatureY + 22, { width: signatureWidth, align: 'center' })
+      pdf.font('Helvetica').fontSize(8).fillColor(gold).text(`${certificate.nr_code}   •   ${certificate.workload_hours} HORAS`, 0, pageHeight - 45, { width: pageWidth, align: 'center', characterSpacing: 1.2 })
       pdf.end()
     } catch (error) { console.error(error); if (!response.headersSent) response.status(500).json({ error: 'Não foi possível gerar o arquivo do certificado.' }) }
   })

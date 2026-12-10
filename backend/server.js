@@ -131,11 +131,17 @@ function requireAdministrator(request, response, next) { return request.user.rol
 async function audit(user, action, module, recordId, oldValue = null, newValue = null) { await db.run('INSERT INTO audit_logs (id, company_id, user_id, action, module, record_id, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [id(), user.company_id, user.id, action, module, recordId, oldValue ? JSON.stringify(oldValue) : null, newValue ? JSON.stringify(newValue) : null]) }
 const routePermission = (request) => { const path = request.path; const module = path.startsWith('/api/dashboard') || path.startsWith('/api/global-search') ? 'dashboard' : path.startsWith('/api/subscription') ? null : path.startsWith('/api/work-diaries') ? 'work_diary' : path.startsWith('/api/employees') ? 'employees' : path.startsWith('/api/teams') ? 'teams' : path.startsWith('/api/finance') ? 'finance' : path.startsWith('/api/accounts-') ? 'finance' : path.startsWith('/api/transactions') || path.startsWith('/api/cost-centers') ? 'finance' : path.startsWith('/api/purchase-') ? 'purchases' : path.startsWith('/api/quotations') ? 'quotations' : path.startsWith('/api/inventory') || path.startsWith('/api/products') || path.startsWith('/api/categories') || path.startsWith('/api/storage-locations') ? 'inventory' : path.startsWith('/api/suppliers') ? 'suppliers' : path.startsWith('/api/clients') ? 'clients' : path.startsWith('/api/projects') ? 'projects' : path.startsWith('/api/equipment') ? 'equipment' : path.startsWith('/api/maintenance') ? 'maintenance' : path.startsWith('/api/field-activities') ? 'agenda' : path.startsWith('/api/documents') ? 'documents' : path.startsWith('/api/audit-logs') ? 'audit' : path.startsWith('/api/users') ? 'users' : null; if (!module) return null; if (module === 'employees' && path.endsWith('/rehire')) return [module, 'create']; if (request.method === 'POST' && module === 'documents' && path.endsWith('/upload')) return [module, 'upload']; if (module === 'employees' && request.method === 'POST' && path.includes('/documents')) return [module, 'upload']; if (request.method === 'GET') return [module, path.endsWith('/export') ? 'export' : path.endsWith('/download') ? 'download' : 'view']; if (path.endsWith('/archive')) return [module, 'archive']; if (path.endsWith('/pay')) return [module, 'pay']; if (path.endsWith('/receive')) return [module, 'receive']; if (request.method === 'POST' && (path.includes('/approve') || path.includes('/select'))) return [module, 'approve']; if (request.method === 'POST') return [module, 'create']; if (request.method === 'PUT' || request.method === 'PATCH') return [module, 'edit']; if (request.method === 'DELETE') return [module, 'delete']; return null }
 const subscriptionBillingExemptEmail = 'nexoraatendimentosuporte@gmail.com'
+const silosBahiaBillingExemptEmail = 'siloscompras.adm@gmail.com'
+async function isBillingExemptCompany(companyId) {
+  const owner = await db.get('SELECT company_id FROM users WHERE LOWER(email) = ? ORDER BY created_at ASC LIMIT 1', [silosBahiaBillingExemptEmail])
+  return owner?.company_id === companyId
+}
 async function enforceSubscriptionWriteAccess(request, response, next) {
   const readOnlyMethod = ['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())
   const isSupportAccount = String(request.user.email || '').trim().toLowerCase() === subscriptionBillingExemptEmail
-  if (readOnlyMethod || isSupportAccount || (process.env.NODE_ENV === 'test' && request.user.role === 'ADMINISTRADOR')) return next()
+  if (readOnlyMethod || (process.env.NODE_ENV === 'test' && request.user.role === 'ADMINISTRADOR')) return next()
   try {
+    if (isSupportAccount || await isBillingExemptCompany(request.user.company_id)) return next()
     const active = await db.get("SELECT id FROM subscriptions WHERE company_id = ? AND stripe_subscription_id IS NOT NULL AND status = 'ATIVA' AND next_charge_at > ?", [request.user.company_id, new Date().toISOString()])
     if (!active) return response.status(402).json({ code: 'SUBSCRIPTION_REQUIRED', error: 'A assinatura mensal está vencida ou inativa. Você pode visualizar os dados existentes e acessar Assinaturas para regularizar o pagamento.' })
     next()
@@ -840,7 +846,7 @@ app.use(createCrudRoutes({ db, auth, requireRole, audit }))
 app.use(createFinanceRoutes({ db, auth, requireRole, audit, id }))
 app.use(createWorkDiaryRoutes({ db, auth, requirePermission, audit, uploadRoot, supabase, ensureStorageBucket }))
 app.use(createClientPortalRoutes({ db, jwtSecret, loginRateLimit, auth, requireRole, audit, uploadRoot, supabase }))
-app.use(createSubscriptionRoutes({ express, db, auth, requirePermission, requireRole, audit, id, stripe, stripePriceId: process.env.STRIPE_PRICE_ID || 'price_...', frontendOrigin, enabled: () => process.env.NODE_ENV === 'test' || process.env.NEXORA_ENABLE_SIMULATED_BILLING === 'true' }))
+app.use(createSubscriptionRoutes({ express, db, auth, requirePermission, requireRole, audit, id, stripe, stripePriceId: process.env.STRIPE_PRICE_ID || 'price_...', frontendOrigin, isBillingExemptCompany, enabled: () => process.env.NODE_ENV === 'test' || process.env.NEXORA_ENABLE_SIMULATED_BILLING === 'true' }))
 
 if (require.main === module) {
   if (isProduction && !frontendOrigin) throw new Error('FRONTEND_ORIGIN deve ser configurado em produção.')
