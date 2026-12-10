@@ -1,6 +1,5 @@
 const express = require('express')
 const PDFDocument = require('pdfkit')
-const path = require('path')
 
 const nrCatalog = [
   ['NR-01', 'Disposições Gerais e Gerenciamento de Riscos Ocupacionais'],
@@ -127,17 +126,17 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
       const corners = [[42, 42, 1, 1], [pageWidth - 42, 42, -1, 1], [42, pageHeight - 42, 1, -1], [pageWidth - 42, pageHeight - 42, -1, -1]]
       pdf.lineWidth(1.5).strokeColor(gold)
       for (const [x, y, dx, dy] of corners) pdf.moveTo(x, y + dy * 17).lineTo(x, y).lineTo(x + dx * 17, y).stroke()
-      pdf.image(path.join(__dirname, '..', 'frontend', 'public', 'logo_sem_fundo.png'), pageWidth / 2 - 52, 42, { fit: [104, 42], align: 'center', valign: 'center' })
-      pdf.font('Helvetica-Bold').fontSize(8).fillColor(muted).text('CERTIFICADO DE CONCLUSÃO', 0, 96, { width: pageWidth, align: 'center', characterSpacing: 2 })
-      drawCenteredFit(pdf, title, 55, 115, pageWidth - 110, 23, 15)
-      pdf.font('Helvetica').fontSize(12).fillColor(muted).text('Certificamos que', 0, 162, { width: pageWidth, align: 'center' })
-      drawCenteredFit(pdf, certificate.employee_name, 54, 184, pageWidth - 108, 32, 20)
-      pdf.font('Helvetica').fontSize(10).fillColor(muted).text(`CPF ${certificate.employee_document || 'não informado'}`, 0, 222, { width: pageWidth, align: 'center' })
-      pdf.moveTo(pageWidth * 0.32, 242).lineTo(pageWidth * 0.68, 242).lineWidth(0.7).strokeColor('#d8c69f').stroke()
+      pdf.font('Helvetica-Bold').fontSize(10).fillColor(gold).text(certificate.nr_code, 0, 51, { width: pageWidth, align: 'center', characterSpacing: 1.5 })
+      pdf.font('Helvetica-Bold').fontSize(8).fillColor(muted).text('CERTIFICADO DE CONCLUSÃO', 0, 75, { width: pageWidth, align: 'center', characterSpacing: 2 })
+      drawCenteredFit(pdf, title, 55, 94, pageWidth - 110, 23, 15)
+      pdf.font('Helvetica').fontSize(12).fillColor(muted).text('Certificamos que', 0, 141, { width: pageWidth, align: 'center' })
+      drawCenteredFit(pdf, certificate.employee_name, 54, 163, pageWidth - 108, 32, 20)
+      pdf.font('Helvetica').fontSize(10).fillColor(muted).text(`CPF ${certificate.employee_document || 'não informado'}`, 0, 201, { width: pageWidth, align: 'center' })
+      pdf.moveTo(pageWidth * 0.32, 221).lineTo(pageWidth * 0.68, 221).lineWidth(0.7).strokeColor('#d8c69f').stroke()
       const period = certificate.course_start_date && certificate.course_end_date ? `${dateLong(certificate.course_start_date)} a ${dateLong(certificate.course_end_date)}` : fullDate
       const paragraph = `concluiu com aproveitamento o treinamento de ${certificate.course_name}, em conformidade com a ${certificate.nr_code}, com carga horária de ${certificate.workload_hours} horas. O curso ocorreu no período de ${period}${site ? `, nas dependências de ${site}` : ''}.`
-      pdf.font('Helvetica').fontSize(12).fillColor(ink).text(paragraph, 105, 258, { width: pageWidth - 210, align: 'center', lineGap: 5 })
-      pdf.font('Helvetica').fontSize(10).fillColor(muted).text(`Emitido em ${fullDate}${certificate.expires_at ? `  •  Válido até ${dateLong(certificate.expires_at)}` : ''}`, 0, 351, { width: pageWidth, align: 'center' })
+      pdf.font('Helvetica').fontSize(12).fillColor(ink).text(paragraph, 105, 237, { width: pageWidth - 210, align: 'center', lineGap: 5 })
+      pdf.font('Helvetica').fontSize(10).fillColor(muted).text(`Emitido em ${fullDate}${certificate.expires_at ? `  •  Válido até ${dateLong(certificate.expires_at)}` : ''}`, 0, 330, { width: pageWidth, align: 'center' })
       const signatureY = 424
       const signatureWidth = 180
       const signatureGap = 48

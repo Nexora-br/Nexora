@@ -877,7 +877,6 @@ html, body, #root { width:100%; max-width:100%; overflow-x:clip; }
 .safety-quick-employee .field { display:block; margin:0 0 12px; }
 .safety-quick-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px; }
 .safety-quick-employee .modal-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:15px; }
-.safety-cert-logo { width:88px; height:34px; object-fit:contain; object-position:left center; }
 .safety-form-footer { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:13px 19px; border-top:1px solid #edf1ed; background:#fbfcfb; }
 .safety-form-footer>span { display:flex; align-items:center; gap:6px; color:#819388; font-size:9px; }
 .safety-form-footer>span svg { color:#548164; }
@@ -886,7 +885,7 @@ html, body, #root { width:100%; max-width:100%; overflow-x:clip; }
 .safety-preview-label small { color:#9aa89f; font-size:8px; font-weight:500; letter-spacing:0; }
 .safety-certificate-preview { padding:8px; border:1px solid #e5ddc9; background:#fcfaf4; box-shadow:0 5px 17px #1c35220d; }
 .safety-cert-frame { display:flex; min-height:240px; flex-direction:column; padding:13px 15px 11px; border:2px solid #285b49; outline:1px solid #bd914d; outline-offset:-6px; color:#193d31; text-align:center; }
-.safety-cert-top { display:flex; align-items:center; justify-content:space-between; }
+.safety-cert-top { display:flex; align-items:center; justify-content:center; }
 .safety-cert-seal { display:flex; width:34px; height:34px; flex-direction:column; align-items:center; justify-content:center; border:1px solid #b68a41; border-radius:50%; color:#a27226; }
 .safety-cert-seal small { font-size:5px; font-weight:700; letter-spacing:.08em; }
 .safety-cert-nr { color:#8c6422; font:600 10px monospace; letter-spacing:.12em; }
