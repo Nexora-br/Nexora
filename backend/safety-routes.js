@@ -45,6 +45,68 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
     } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível cadastrar o funcionário.' }) }
   })
 
+  router.get('/api/safety/attendance-lists', ...permission('view'), async (request, response) => {
+    try {
+      const rows = await db.all('SELECT l.*, (SELECT COUNT(*) FROM safety_attendance_attendees a WHERE a.company_id = l.company_id AND a.attendance_list_id = l.id) AS attendee_count FROM safety_attendance_lists l WHERE l.company_id = ? ORDER BY l.course_start_date DESC, l.created_at DESC', [request.user.company_id])
+      response.json(rows)
+    } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível carregar as listas de presença.' }) }
+  })
+
+  router.post('/api/safety/attendance-lists', ...permission('create'), async (request, response) => {
+    const body = request.body || {}
+    const courseName = String(body.course_name || '').trim().slice(0, 200)
+    const nrCode = String(body.nr_code || '').trim().toUpperCase()
+    const startDate = String(body.course_start_date || '')
+    const endDate = String(body.course_end_date || '')
+    const hours = Number(body.workload_hours)
+    const instructor = String(body.instructor_name || '').trim().slice(0, 160)
+    const employeeIds = [...new Set((Array.isArray(body.employee_ids) ? body.employee_ids : []).map((value) => String(value).trim()).filter(Boolean))]
+    if (!courseName || !validDate(startDate) || !validDate(endDate) || startDate > endDate || !Number.isFinite(hours) || hours <= 0 || hours > 1000 || !instructor || !employeeIds.length) return response.status(400).json({ error: 'Informe curso, período, carga horária, instrutor e ao menos um participante.' })
+    try {
+      const employees = await db.all(`SELECT id, name, document FROM employees WHERE company_id = ? AND status = 'ATIVO' AND id IN (${employeeIds.map(() => '?').join(',')}) ORDER BY name`, [request.user.company_id, ...employeeIds])
+      if (employees.length !== employeeIds.length) return response.status(400).json({ error: 'Há participante inativo ou que não pertence a esta empresa.' })
+      const listId = require('crypto').randomUUID()
+      await db.transaction(async () => {
+        await db.run('INSERT INTO safety_attendance_lists (id, company_id, course_name, nr_code, course_start_date, course_end_date, workload_hours, instructor_name, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [listId, request.user.company_id, courseName, nrCode || null, startDate, endDate, hours, instructor, request.user.id])
+        for (const employee of employees) await db.run('INSERT INTO safety_attendance_attendees (id, company_id, attendance_list_id, employee_id, employee_name, employee_document) VALUES (?, ?, ?, ?, ?, ?)', [require('crypto').randomUUID(), request.user.company_id, listId, employee.id, employee.name, employee.document || null])
+      })
+      const created = await db.get('SELECT l.*, (SELECT COUNT(*) FROM safety_attendance_attendees a WHERE a.company_id = l.company_id AND a.attendance_list_id = l.id) AS attendee_count FROM safety_attendance_lists l WHERE l.id = ? AND l.company_id = ?', [listId, request.user.company_id])
+      await audit(request.user, 'CRIAR_LISTA_PRESENCA', 'SEGURANCA', listId, null, { course_name: courseName, nr_code: nrCode || null, attendee_count: employees.length })
+      response.status(201).json(created)
+    } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível salvar a lista de presença.' }) }
+  })
+
+  router.get('/api/safety/attendance-lists/:id/download', auth, canDownloadEmployeeCertificate, async (request, response) => {
+    try {
+      const list = await db.get('SELECT l.*, co.trade_name AS company_name, co.legal_name, co.city, co.state FROM safety_attendance_lists l JOIN companies co ON co.id = l.company_id WHERE l.id = ? AND l.company_id = ?', [request.params.id, request.user.company_id])
+      if (!list) return response.status(404).json({ error: 'Lista de presença não encontrada.' })
+      const attendees = await db.all('SELECT employee_name, employee_document FROM safety_attendance_attendees WHERE attendance_list_id = ? AND company_id = ? ORDER BY employee_name', [list.id, request.user.company_id])
+      const pdf = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 38 })
+      response.setHeader('Content-Type', 'application/pdf')
+      response.setHeader('Content-Disposition', `attachment; filename="lista-presenca-${list.id}.pdf"`)
+      pdf.pipe(response)
+      const pageWidth = pdf.page.width - pdf.page.margins.left - pdf.page.margins.right
+      pdf.font('Helvetica-Bold').fontSize(17).text('LISTA DE PRESENÇA', { align: 'center' })
+      pdf.moveDown(0.35).font('Helvetica-Bold').fontSize(12).text(list.course_name, { align: 'center' })
+      pdf.moveDown(0.35).font('Helvetica').fontSize(9).text(`${list.nr_code ? `${list.nr_code} · ` : ''}${list.workload_hours} horas · Período: ${dateLong(list.course_start_date)} a ${dateLong(list.course_end_date)}`, { align: 'center' })
+      pdf.moveDown(0.25).text(`Instrutor: ${list.instructor_name}    Empresa: ${list.company_name || list.legal_name}${list.city ? `    Local: ${list.city}${list.state ? `/${list.state}` : ''}` : ''}`, { align: 'center' })
+      let y = pdf.y + 18
+      const columns = [pageWidth * 0.06, pageWidth * 0.44, pageWidth * 0.17, pageWidth * 0.33]
+      const headers = ['Nº', 'Participante', 'CPF', 'Assinatura']
+      const drawHeader = () => { let x = pdf.page.margins.left; pdf.rect(x, y, pageWidth, 24).fill('#eaf1f4'); pdf.fillColor('#183f53').font('Helvetica-Bold').fontSize(9); headers.forEach((header, index) => { pdf.text(header, x + 6, y + 8, { width: columns[index] - 12 }); x += columns[index] }); y += 24 }
+      drawHeader()
+      attendees.forEach((attendee, index) => {
+        if (y > pdf.page.height - 55) { pdf.addPage(); y = pdf.page.margins.top; drawHeader() }
+        let x = pdf.page.margins.left
+        const values = [String(index + 1), attendee.employee_name, attendee.employee_document || '—', '']
+        pdf.strokeColor('#d9e2e7').lineWidth(0.5).moveTo(x, y + 34).lineTo(x + pageWidth, y + 34).stroke()
+        values.forEach((value, column) => { pdf.fillColor('#334b57').font(column === 1 ? 'Helvetica-Bold' : 'Helvetica').fontSize(9).text(value, x + 6, y + 10, { width: columns[column] - 12, height: 16, ellipsis: true }); x += columns[column] })
+        y += 35
+      })
+      pdf.end()
+    } catch (error) { console.error(error); if (!response.headersSent) response.status(500).json({ error: 'Não foi possível gerar a lista de presença.' }) }
+  })
+
   router.get('/api/safety/certificates', ...permission('view'), async (request, response) => {
     try {
       const rows = await db.all('SELECT c.*, e.name AS employee_name, e.document AS employee_document FROM safety_certificates c JOIN employees e ON e.id = c.employee_id AND e.company_id = c.company_id WHERE c.company_id = ? ORDER BY c.issue_date DESC, c.created_at DESC', [request.user.company_id])

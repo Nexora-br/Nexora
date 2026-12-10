@@ -986,3 +986,19 @@ html, body, #root { width:100%; max-width:100%; overflow-x:clip; }
 
 .finance-query-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; padding:0 22px 18px; }.finance-query-grid .field { margin:0; }.finance-query-grid input,.finance-query-grid select { min-width:0; }.finance-report-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 22px; }.finance-report-actions .outline-button { white-space:nowrap; }
 @media(max-width:760px){.finance-query-grid{grid-template-columns:1fr 1fr;padding-inline:16px}.finance-report-actions{align-items:flex-start;flex-direction:column;padding-inline:16px}}
+.safety-attendance-panel { margin:0 0 16px; overflow:hidden; }
+.safety-attendance-form { padding:15px 19px 0; }
+.safety-attendance-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:11px; }
+.safety-attendance-fields .field { min-width:0; margin:0; }
+.safety-attendance-participants { margin:15px 0; padding:12px; border:1px solid #e4ebe5; border-radius:9px; }
+.safety-attendance-participants>div:first-child { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; color:#315846; font-size:10px; }
+.safety-attendance-roster { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; max-height:190px; overflow:auto; }
+.safety-attendance-roster label { display:flex; align-items:flex-start; gap:7px; min-width:0; padding:8px; border-radius:7px; color:#385849; background:#f7faf7; cursor:pointer; font-size:10px; }
+.safety-attendance-roster input { margin:1px 0 0; accent-color:#377356; }
+.safety-attendance-roster span,.safety-attendance-roster small { display:block; min-width:0; }
+.safety-attendance-roster small { margin-top:3px; color:#87978d; font-size:8px; }
+.safety-attendance-history { padding:0 18px; }
+.safety-attendance-history article { display:flex; align-items:center; gap:12px; min-height:62px; border-top:1px solid #edf1ed; }
+.safety-attendance-history .table-action { display:flex; align-items:center; gap:5px; white-space:nowrap; }
+@media(max-width:900px){.safety-attendance-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.safety-attendance-roster{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.safety-attendance-form{padding-inline:15px}.safety-attendance-fields,.safety-attendance-roster{grid-template-columns:1fr}.safety-attendance-history article{flex-wrap:wrap;padding:10px 0}.safety-attendance-history .safety-row-main{min-width:calc(100% - 60px)}}
