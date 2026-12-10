@@ -45,6 +45,14 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
     } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível cadastrar o funcionário.' }) }
   })
 
+  router.get('/api/safety/company', ...permission('view'), async (request, response) => {
+    try {
+      const company = await db.get('SELECT trade_name, legal_name, cnpj, city, state, admission_logo_data_url FROM companies WHERE id = ?', [request.user.company_id])
+      if (!company) return response.status(404).json({ error: 'Empresa não encontrada.' })
+      response.json(company)
+    } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível carregar os dados da empresa.' }) }
+  })
+
   router.get('/api/safety/attendance-lists', ...permission('view'), async (request, response) => {
     try {
       const rows = await db.all('SELECT l.*, (SELECT COUNT(*) FROM safety_attendance_attendees a WHERE a.company_id = l.company_id AND a.attendance_list_id = l.id) AS attendee_count FROM safety_attendance_lists l WHERE l.company_id = ? ORDER BY l.course_start_date DESC, l.created_at DESC', [request.user.company_id])
@@ -60,6 +68,10 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
     const endDate = String(body.course_end_date || '')
     const hours = Number(body.workload_hours)
     const instructor = String(body.instructor_name || '').trim().slice(0, 160)
+    const instructor2 = String(body.instructor2_name || '').trim().slice(0, 160)
+    const courseType = String(body.course_type || '').trim().slice(0, 80)
+    const location = String(body.location || '').trim().slice(0, 200)
+    const content = String(body.content || '').trim().slice(0, 10000)
     const employeeIds = [...new Set((Array.isArray(body.employee_ids) ? body.employee_ids : []).map((value) => String(value).trim()).filter(Boolean))]
     if (!courseName || !validDate(startDate) || !validDate(endDate) || startDate > endDate || !Number.isFinite(hours) || hours <= 0 || hours > 1000 || !instructor || !employeeIds.length) return response.status(400).json({ error: 'Informe curso, período, carga horária, instrutor e ao menos um participante.' })
     try {
@@ -67,41 +79,106 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
       if (employees.length !== employeeIds.length) return response.status(400).json({ error: 'Há participante inativo ou que não pertence a esta empresa.' })
       const listId = require('crypto').randomUUID()
       await db.transaction(async () => {
-        await db.run('INSERT INTO safety_attendance_lists (id, company_id, course_name, nr_code, course_start_date, course_end_date, workload_hours, instructor_name, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [listId, request.user.company_id, courseName, nrCode || null, startDate, endDate, hours, instructor, request.user.id])
+        await db.run('INSERT INTO safety_attendance_lists (id, company_id, course_name, nr_code, course_start_date, course_end_date, workload_hours, course_type, location, instructor_name, instructor2_name, content, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [listId, request.user.company_id, courseName, nrCode || null, startDate, endDate, hours, courseType || null, location || null, instructor, instructor2 || null, content || null, request.user.id])
         for (const employee of employees) await db.run('INSERT INTO safety_attendance_attendees (id, company_id, attendance_list_id, employee_id, employee_name, employee_document) VALUES (?, ?, ?, ?, ?, ?)', [require('crypto').randomUUID(), request.user.company_id, listId, employee.id, employee.name, employee.document || null])
       })
       const created = await db.get('SELECT l.*, (SELECT COUNT(*) FROM safety_attendance_attendees a WHERE a.company_id = l.company_id AND a.attendance_list_id = l.id) AS attendee_count FROM safety_attendance_lists l WHERE l.id = ? AND l.company_id = ?', [listId, request.user.company_id])
-      await audit(request.user, 'CRIAR_LISTA_PRESENCA', 'SEGURANCA', listId, null, { course_name: courseName, nr_code: nrCode || null, attendee_count: employees.length })
+      await audit(request.user, 'CRIAR_LISTA_PRESENCA', 'SEGURANCA', listId, null, { course_name: courseName, nr_code: nrCode || null, attendee_count: employees.length, course_type: courseType || null, location: location || null })
       response.status(201).json(created)
     } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível salvar a lista de presença.' }) }
   })
 
   router.get('/api/safety/attendance-lists/:id/download', auth, canDownloadEmployeeCertificate, async (request, response) => {
     try {
-      const list = await db.get('SELECT l.*, co.trade_name AS company_name, co.legal_name, co.city, co.state FROM safety_attendance_lists l JOIN companies co ON co.id = l.company_id WHERE l.id = ? AND l.company_id = ?', [request.params.id, request.user.company_id])
+      const list = await db.get('SELECT l.*, co.trade_name AS company_name, co.legal_name, co.cnpj, co.city, co.state, co.admission_logo_data_url FROM safety_attendance_lists l JOIN companies co ON co.id = l.company_id WHERE l.id = ? AND l.company_id = ?', [request.params.id, request.user.company_id])
       if (!list) return response.status(404).json({ error: 'Lista de presença não encontrada.' })
-      const attendees = await db.all('SELECT employee_name, employee_document FROM safety_attendance_attendees WHERE attendance_list_id = ? AND company_id = ? ORDER BY employee_name', [list.id, request.user.company_id])
-      const pdf = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 38 })
+      const attendees = await db.all('SELECT a.employee_name, a.employee_document, e.job_title FROM safety_attendance_attendees a LEFT JOIN employees e ON e.id = a.employee_id AND e.company_id = a.company_id WHERE a.attendance_list_id = ? AND a.company_id = ? ORDER BY a.employee_name', [list.id, request.user.company_id])
+      const pdf = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 34, bufferPages: true })
       response.setHeader('Content-Type', 'application/pdf')
       response.setHeader('Content-Disposition', `attachment; filename="lista-presenca-${list.id}.pdf"`)
       pdf.pipe(response)
-      const pageWidth = pdf.page.width - pdf.page.margins.left - pdf.page.margins.right
-      pdf.font('Helvetica-Bold').fontSize(17).text('LISTA DE PRESENÇA', { align: 'center' })
-      pdf.moveDown(0.35).font('Helvetica-Bold').fontSize(12).text(list.course_name, { align: 'center' })
-      pdf.moveDown(0.35).font('Helvetica').fontSize(9).text(`${list.nr_code ? `${list.nr_code} · ` : ''}${list.workload_hours} horas · Período: ${dateLong(list.course_start_date)} a ${dateLong(list.course_end_date)}`, { align: 'center' })
-      pdf.moveDown(0.25).text(`Instrutor: ${list.instructor_name}    Empresa: ${list.company_name || list.legal_name}${list.city ? `    Local: ${list.city}${list.state ? `/${list.state}` : ''}` : ''}`, { align: 'center' })
-      let y = pdf.y + 18
-      const columns = [pageWidth * 0.06, pageWidth * 0.44, pageWidth * 0.17, pageWidth * 0.33]
-      const headers = ['Nº', 'Participante', 'CPF', 'Assinatura']
-      const drawHeader = () => { let x = pdf.page.margins.left; pdf.rect(x, y, pageWidth, 24).fill('#eaf1f4'); pdf.fillColor('#183f53').font('Helvetica-Bold').fontSize(9); headers.forEach((header, index) => { pdf.text(header, x + 6, y + 8, { width: columns[index] - 12 }); x += columns[index] }); y += 24 }
-      drawHeader()
+      const pageWidth = pdf.page.width
+      const pageHeight = pdf.page.height
+      const left = 39
+      const right = pageWidth - 39
+      const width = right - left
+      const ink = '#1d3a54'
+      const accent = '#c9820f'
+      const warm = '#fcfaf4'
+      const muted = '#7a7264'
+      const logoMatch = String(list.admission_logo_data_url || '').match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/)
+      const logoBuffer = logoMatch ? Buffer.from(logoMatch[2], 'base64') : null
+      const shortDate = (value) => { const [year, month, day] = String(value || '').slice(0, 10).split('-'); return `${day}/${month}/${year}` }
+      const frame = () => {
+        pdf.save().rect(14, 14, pageWidth - 28, pageHeight - 28).lineWidth(2).strokeColor(ink).stroke()
+        pdf.rect(20, 20, pageWidth - 40, pageHeight - 40).lineWidth(0.8).strokeColor(accent).stroke().restore()
+      }
+      const header = (continuation = false) => {
+        frame()
+        if (logoBuffer) { try { pdf.image(logoBuffer, left, 30, { fit: [125, 43] }) } catch { pdf.font('Helvetica-Bold').fontSize(10).fillColor(ink).text(list.company_name || list.legal_name, left, 43, { width: 130 }) } }
+        else pdf.font('Helvetica-Bold').fontSize(11).fillColor(ink).text(list.company_name || list.legal_name, left, 42, { width: 130 })
+        pdf.font('Helvetica-Bold').fontSize(20).fillColor(ink).text(continuation ? 'LISTA DE PRESENÇA · CONTINUAÇÃO' : 'LISTA DE PRESENÇA', left + 135, 36, { width: width - 270, align: 'center' })
+        pdf.font('Helvetica-Bold').fontSize(11).fillColor('#a66a06').text(list.nr_code || 'TREINAMENTO', right - 125, 44, { width: 125, align: 'right' })
+        let y = 91
+        if (!continuation) {
+          pdf.font('Helvetica-Bold').fontSize(10).fillColor(ink).text(list.company_name || list.legal_name, left, y, { width, align: 'center' })
+          pdf.font('Helvetica').fontSize(8).fillColor(muted).text(`CNPJ: ${list.cnpj || 'não informado'}`, left, y + 14, { width, align: 'center' })
+          y += 33
+          pdf.font('Helvetica-Bold').fontSize(9).fillColor(ink).text('Treinamento:', left, y, { continued: true })
+          pdf.font('Helvetica').text(` ${list.course_name}`, { continued: false })
+          y += 15
+          pdf.font('Helvetica').fontSize(8.5).fillColor(ink).text(`Data: ${shortDate(list.course_start_date)}${list.course_end_date !== list.course_start_date ? ` a ${shortDate(list.course_end_date)}` : ''}     Carga horária: ${list.workload_hours} h`, left, y, { width, align: 'center' })
+          y += 13
+          pdf.text(`Tipo: ${list.course_type || '—'}     Local: ${list.location || '—'}`, left, y, { width, align: 'center' })
+          y += 13
+          pdf.text(`Instrutor(es): ${[list.instructor_name, list.instructor2_name].filter(Boolean).join(' / ')}`, left, y, { width, align: 'center' })
+          y += 18
+        } else {
+          pdf.font('Helvetica').fontSize(8).fillColor(muted).text(`${list.course_name} · ${shortDate(list.course_start_date)} · ${list.company_name || list.legal_name}`, left, y, { width, align: 'center' })
+          y += 21
+        }
+        const cols = [width * .055, width * .27, width * .16, width * .18, width * .335]
+        const labels = ['Nº', 'Nome completo', 'CPF', 'Função', 'Assinatura']
+        pdf.rect(left, y, width, 22).fill(warm)
+        let x = left
+        pdf.font('Helvetica-Bold').fontSize(8).fillColor(ink)
+        labels.forEach((label, i) => { pdf.text(label, x + 5, y + 7, { width: cols[i] - 10 }); x += cols[i] })
+        pdf.strokeColor('#c9c0a9').lineWidth(.5).rect(left, y, width, 22).stroke()
+        x = left
+        cols.slice(0, -1).forEach((col) => { x += col; pdf.moveTo(x, y).lineTo(x, y + 22).stroke() })
+        return { y: y + 22, cols }
+      }
+      let { y, cols } = header()
       attendees.forEach((attendee, index) => {
-        if (y > pdf.page.height - 55) { pdf.addPage(); y = pdf.page.margins.top; drawHeader() }
-        let x = pdf.page.margins.left
-        const values = [String(index + 1), attendee.employee_name, attendee.employee_document || '—', '']
-        pdf.strokeColor('#d9e2e7').lineWidth(0.5).moveTo(x, y + 34).lineTo(x + pageWidth, y + 34).stroke()
-        values.forEach((value, column) => { pdf.fillColor('#334b57').font(column === 1 ? 'Helvetica-Bold' : 'Helvetica').fontSize(9).text(value, x + 6, y + 10, { width: columns[column] - 12, height: 16, ellipsis: true }); x += columns[column] })
-        y += 35
+        const rowHeight = 39
+        if (y + rowHeight > pageHeight - 38) { pdf.addPage({ size: 'A4', layout: 'landscape', margin: 34 }); ({ y, cols } = header(true)) }
+        const values = [String(index + 1), attendee.employee_name || '—', attendee.employee_document || '—', attendee.job_title || '—']
+        let x = left
+        values.forEach((value, column) => { pdf.font(column === 1 ? 'Helvetica-Bold' : 'Helvetica').fontSize(8).fillColor(ink).text(value, x + 5, y + 8, { width: cols[column] - 10, height: 22, ellipsis: true }); x += cols[column] })
+        pdf.strokeColor('#c9c0a9').lineWidth(.5).rect(left, y, width, rowHeight).stroke()
+        x = left
+        cols.slice(0, -1).forEach((col) => { x += col; pdf.moveTo(x, y).lineTo(x, y + rowHeight).stroke() })
+        y += rowHeight
+      })
+      pdf.addPage({ size: 'A4', layout: 'landscape', margin: 34 })
+      frame()
+      if (logoBuffer) { try { pdf.image(logoBuffer, left, 34, { fit: [125, 43] }) } catch {} }
+      else pdf.font('Helvetica-Bold').fontSize(11).fillColor(ink).text(list.company_name || list.legal_name, left, 44, { width: 140 })
+      pdf.font('Helvetica-Bold').fontSize(19).fillColor(ink).text('CONTEÚDO PROGRAMÁTICO', left + 120, 39, { width: width - 240, align: 'center' })
+      pdf.font('Helvetica-Bold').fontSize(10).fillColor('#a66a06').text(list.nr_code || 'TREINAMENTO', right - 125, 44, { width: 125, align: 'right' })
+      pdf.moveTo(left, 88).lineTo(right, 88).strokeColor(accent).lineWidth(1).stroke()
+      pdf.font('Helvetica-Bold').fontSize(13).fillColor(ink).text(list.course_name, left, 110, { width, align: 'center' })
+      const content = String(list.content || '').trim() || 'Conteúdo programático não informado.'
+      pdf.font('Helvetica').fontSize(11).fillColor(ink).text(content, left + 10, 150, { width: width - 20, height: 260, columns: 2, columnGap: 26, lineGap: 4 })
+      const signatureY = pageHeight - 105
+      const signatureWidth = width * .4
+      const signatureGap = width * .08
+      const signatureStart = left + (width - (signatureWidth * 2 + signatureGap)) / 2
+      ;[[list.instructor_name, 'Instrutor(a) responsável'], [list.company_name || list.legal_name, `Empresa · CNPJ ${list.cnpj || 'não informado'}`]].forEach(([name, label], index) => {
+        const x = signatureStart + index * (signatureWidth + signatureGap)
+        pdf.moveTo(x, signatureY).lineTo(x + signatureWidth, signatureY).strokeColor(ink).lineWidth(.7).stroke()
+        pdf.font('Helvetica-Bold').fontSize(9).fillColor(ink).text(name, x, signatureY + 8, { width: signatureWidth, align: 'center' })
+        pdf.font('Helvetica').fontSize(8).fillColor(muted).text(label, x, signatureY + 22, { width: signatureWidth, align: 'center' })
       })
       pdf.end()
     } catch (error) { console.error(error); if (!response.headersSent) response.status(500).json({ error: 'Não foi possível gerar a lista de presença.' }) }

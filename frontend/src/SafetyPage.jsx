@@ -15,6 +15,7 @@ export function SafetyPage({ session, can, notify }) {
   const [employees, setEmployees] = useState([])
   const [certificates, setCertificates] = useState([])
   const [attendanceLists, setAttendanceLists] = useState([])
+  const [attendanceCompany, setAttendanceCompany] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selectedEmployee, setSelectedEmployee] = useState('')
@@ -30,10 +31,11 @@ export function SafetyPage({ session, can, notify }) {
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try {
-      const [employeeResponse, certificateResponse, attendanceResponse] = await Promise.all([
+      const [employeeResponse, certificateResponse, attendanceResponse, companyResponse] = await Promise.all([
         fetch(`${API_URL}/safety/employees`, { headers }),
         canViewCertificates ? fetch(`${API_URL}/safety/certificates`, { headers }) : Promise.resolve(null),
         canViewCertificates ? fetch(`${API_URL}/safety/attendance-lists`, { headers }) : Promise.resolve(null),
+        canViewCertificates ? fetch(`${API_URL}/safety/company`, { headers }) : Promise.resolve(null),
       ])
       const employeeRows = await employeeResponse.json()
       if (!employeeResponse.ok) throw new Error(employeeRows.error || 'Não foi possível carregar os funcionários.')
@@ -44,7 +46,9 @@ export function SafetyPage({ session, can, notify }) {
       }
       let attendanceRows = []
       if (attendanceResponse) { attendanceRows = await attendanceResponse.json(); if (!attendanceResponse.ok) throw new Error(attendanceRows.error || 'Não foi possível carregar as listas de presença.') }
-      setEmployees(employeeRows); setCertificates(certificateRows); setAttendanceLists(attendanceRows)
+      const companyRows = companyResponse ? await companyResponse.json() : null
+      if (companyResponse && !companyResponse.ok) throw new Error(companyRows.error || 'Não foi possível carregar os dados da empresa.')
+      setEmployees(employeeRows); setCertificates(certificateRows); setAttendanceLists(attendanceRows); setAttendanceCompany(companyRows)
       setSelectedEmployee((current) => current && employeeRows.some((item) => item.id === current) ? current : employeeRows[0]?.id || '')
     } catch (loadError) { setError(loadError.message || 'Não foi possível carregar os dados.') }
     setLoading(false)
@@ -87,7 +91,6 @@ export function SafetyPage({ session, can, notify }) {
 
   async function createEmployee(event) {
     event.preventDefault(); setEmployeeSaving(true)
-    const form = Object.fromEntries(new FormData(event.currentTarget))
     try {
       const response = await fetch(`${API_URL}/safety/employees`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
       const result = await response.json()
@@ -125,7 +128,7 @@ export function SafetyPage({ session, can, notify }) {
       <aside className="safety-preview-wrap"><div className="safety-preview-label"><span>PRÉVIA DO MODELO</span><small>Certificado A4 paisagem</small></div><div className="safety-certificate-preview"><div className="safety-cert-frame"><div className="safety-cert-top"><span className="safety-cert-nr">{selectedNr || 'NR —'}</span></div><div className="safety-cert-center"><span className="safety-cert-overline">CERTIFICADO DE CONCLUSÃO</span><h2>{nrTitle(selectedNr || '')}</h2><p>Certificamos que</p><strong>{employee?.name || 'Nome do funcionário'}</strong><div className="safety-cert-rule" /><p>concluiu com aproveitamento o treinamento de</p><b>{selectedInfo?.[1] || 'Norma regulamentadora'}</b></div><div className="safety-cert-bottom"><span><i />Instrutor responsável</span><span><i />Empresa</span></div></div></div><p className="safety-preview-note">O PDF inclui período do curso, carga horária, data de emissão e validade de cada certificado.</p></aside>
     </div>}
 
-    <SafetyAttendanceSection employees={employees} lists={attendanceLists} session={session} canCreate={can('safety_certificates', 'create')} canView={canViewCertificates} notify={notify} onCreated={(list) => setAttendanceLists((current) => [list, ...current])} />
+    <SafetyAttendanceSection employees={employees} lists={attendanceLists} company={attendanceCompany} session={session} canCreate={can('safety_certificates', 'create')} canView={canViewCertificates} notify={notify} onCreated={(list) => setAttendanceLists((current) => [list, ...current])} />
 
     {showEmployeeForm && <div className="modal-bg" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowEmployeeForm(false) }}><form className="modal safety-quick-employee" onSubmit={createEmployee}><div className="safety-quick-heading"><div><h3>Novo funcionário</h3><p>Cadastre os dados principais e continue a emissão.</p></div><button type="button" aria-label="Fechar" onClick={() => setShowEmployeeForm(false)}><X size={17} /></button></div><label className="field"><span>Nome completo</span><input name="name" required maxLength="160" autoFocus /></label><div className="safety-quick-grid"><label className="field"><span>CPF (opcional)</span><input name="document" maxLength="20" /></label><label className="field"><span>Cargo (opcional)</span><input name="job_title" /></label><label className="field"><span>Setor (opcional)</span><input name="department" /></label></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowEmployeeForm(false)}>Cancelar</button><button className="blue-button" disabled={employeeSaving}>{employeeSaving ? 'Salvando…' : 'Cadastrar e selecionar'}</button></div></form></div>}
 
@@ -134,20 +137,24 @@ export function SafetyPage({ session, can, notify }) {
 }
 
 
-function SafetyAttendanceSection({ employees, lists, session, canCreate, canView, notify, onCreated }) {
+function SafetyAttendancePreview({ employees, course }) {
+  const { company, draft } = course
+  return <div className="safety-attendance-preview"><div className="safety-attendance-paper"><div className="safety-attendance-paper-frame" /><div className="safety-attendance-letterhead"><span>{company?.admission_logo_data_url ? <img src={company.admission_logo_data_url} alt="Logo da empresa" /> : (company?.trade_name || company?.legal_name || 'Empresa')}</span><h3>LISTA DE PRESENÇA</h3><b>{course.nrCode || 'TREINAMENTO'}</b></div><div className="safety-attendance-company"><b>{company?.trade_name || company?.legal_name || course.session.companyName}</b><small>CNPJ: {company?.cnpj || 'Não informado'}</small></div><div className="safety-attendance-meta"><b>Treinamento:</b> {course.courseName || 'Nome do treinamento'}<br /><b>Data:</b> {dateText(draft.course_start_date)}{draft.course_end_date !== draft.course_start_date ? ` a ${dateText(draft.course_end_date)}` : ''} &nbsp; <b>Carga horária:</b> {draft.workload_hours || '—'} h<br /><b>Tipo:</b> {draft.course_type || '—'} &nbsp; <b>Local:</b> {draft.location || '—'}<br /><b>Instrutor(es):</b> {[draft.instructor_name, draft.instructor2_name].filter(Boolean).join(' / ') || '—'}</div><table><thead><tr><th>Nº</th><th>Nome completo</th><th>CPF</th><th>Função</th><th>Assinatura</th></tr></thead><tbody>{employees.map((employee, index) => <tr key={employee.id}><td>{index + 1}</td><td>{employee.name}</td><td>{employee.document || '—'}</td><td>{employee.job_title || '—'}</td><td /></tr>)}{!employees.length && <tr><td colSpan="5">Selecione os participantes da turma.</td></tr>}</tbody></table></div><p>Prévia do documento · o PDF também inclui o conteúdo programático e os campos de assinatura do instrutor e da empresa.</p><details><summary>Prévia do conteúdo programático</summary><pre>{draft.content || 'Conteúdo programático não informado.'}</pre></details></div>
+}
+
+function SafetyAttendanceSection({ employees, lists, company, session, canCreate, canView, notify, onCreated }) {
   const [selectedEmployees, setSelectedEmployees] = useState([])
   const [nrCode, setNrCode] = useState('')
   const [courseName, setCourseName] = useState('')
+  const [draft, setDraft] = useState(() => ({ course_start_date: today(), course_end_date: today(), workload_hours: '', course_type: 'Admissional', location: '', instructor_name: session.userName || '', instructor2_name: '', content: '' }))
   const [saving, setSaving] = useState(false)
   const headers = { Authorization: `Bearer ${session.token}` }
   const activeEmployees = employees.filter((employee) => employee.status === 'ATIVO')
-  useEffect(() => { setSelectedEmployees(activeEmployees.map((employee) => employee.id)) }, [employees.map((employee) => `${employee.id}:${employee.status}`).join('|')])
   async function submit(event) {
     event.preventDefault()
     setSaving(true)
-    const form = Object.fromEntries(new FormData(event.currentTarget))
     try {
-      const response = await fetch(`${API_URL}/safety/attendance-lists`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ course_name: courseName, nr_code: nrCode, course_start_date: form.course_start_date, course_end_date: form.course_end_date, workload_hours: Number(form.workload_hours), instructor_name: form.instructor_name, employee_ids: selectedEmployees }) })
+      const response = await fetch(`${API_URL}/safety/attendance-lists`, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ course_name: courseName, nr_code: nrCode, ...draft, workload_hours: Number(draft.workload_hours), employee_ids: selectedEmployees }) })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || 'Não foi possível salvar a lista de presença.')
       onCreated(result); setCourseName(''); setNrCode(''); notify('Lista de presença criada.')
@@ -167,14 +174,15 @@ function SafetyAttendanceSection({ employees, lists, session, canCreate, canView
       <div className="safety-attendance-fields">
         <label className="field"><span>Norma regulamentadora</span><select value={nrCode} onChange={(event) => { setNrCode(event.target.value); const option = nrOptions.find(([code]) => code === event.target.value); if (option) setCourseName(option[1]) }}><option value="">Outro curso</option>{nrOptions.map(([code, title]) => <option key={code} value={code}>{code} · {title}</option>)}</select></label>
         <label className="field"><span>Curso</span><input value={courseName} onChange={(event) => setCourseName(event.target.value)} required maxLength={200} placeholder="Nome do treinamento" /></label>
-        <label className="field"><span>Início</span><input name="course_start_date" type="date" required defaultValue={today()} /></label>
-        <label className="field"><span>Fim</span><input name="course_end_date" type="date" required defaultValue={today()} /></label>
-        <label className="field"><span>Carga horária</span><input name="workload_hours" type="number" min="0.5" max="1000" step="0.5" required placeholder="Horas" /></label>
-        <label className="field"><span>Instrutor responsável</span><input name="instructor_name" required defaultValue={session.userName || ''} maxLength="160" /></label>
+        <label className="field"><span>Início</span><input name="course_start_date" type="date" required value={draft.course_start_date} onChange={(event) => setDraft((current) => ({ ...current, course_start_date: event.target.value }))} /></label>
+        <label className="field"><span>Fim</span><input name="course_end_date" type="date" required min={draft.course_start_date} value={draft.course_end_date} onChange={(event) => setDraft((current) => ({ ...current, course_end_date: event.target.value }))} /></label>
+        <label className="field"><span>Carga horária</span><input name="workload_hours" type="number" min="0.5" max="1000" step="0.5" required placeholder="Horas" value={draft.workload_hours} onChange={(event) => setDraft((current) => ({ ...current, workload_hours: event.target.value }))} /></label>
+        <label className="field"><span>Tipo</span><select name="course_type" value={draft.course_type} required onChange={(event) => setDraft((current) => ({ ...current, course_type: event.target.value }))}><option>Admissional</option><option>Mudança de função</option><option>Periódico</option></select></label><label className="field"><span>Local (cidade e UF)</span><input name="location" maxLength="200" placeholder="Cidade - UF" value={draft.location} onChange={(event) => setDraft((current) => ({ ...current, location: event.target.value }))} /></label><label className="field"><span>Instrutor 1</span><input name="instructor_name" required value={draft.instructor_name} maxLength="160" onChange={(event) => setDraft((current) => ({ ...current, instructor_name: event.target.value }))} /></label><label className="field"><span>Instrutor 2 (opcional)</span><input name="instructor2_name" maxLength="160" value={draft.instructor2_name} onChange={(event) => setDraft((current) => ({ ...current, instructor2_name: event.target.value }))} /></label>
       </div>
-      <div className="safety-attendance-participants"><div><strong>Participantes ({selectedEmployees.length})</strong><button type="button" className="table-action" onClick={() => setSelectedEmployees(selectedEmployees.length === activeEmployees.length ? [] : activeEmployees.map((employee) => employee.id))}>{selectedEmployees.length === activeEmployees.length ? 'Desmarcar todos' : 'Selecionar todos'}</button></div><div className="safety-attendance-roster">{activeEmployees.map((employee) => <label key={employee.id}><input type="checkbox" checked={selectedEmployees.includes(employee.id)} onChange={(event) => setSelectedEmployees((current) => event.target.checked ? [...current, employee.id] : current.filter((id) => id !== employee.id))} /><span>{employee.name}<small>{employee.job_title || 'Cargo não informado'}</small></span></label>)}{!activeEmployees.length && <span className="employee-empty">Cadastre funcionários ativos para incluí-los na turma.</span>}</div></div>
+      <label className="field safety-attendance-content-field"><span>Conteúdo programático</span><textarea name="content" rows="4" maxLength="10000" placeholder="Tópicos abordados no treinamento" value={draft.content} onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))} /></label>
+      <div className="safety-attendance-participants"><div><strong>Participantes vinculados à turma ({selectedEmployees.length})</strong><button type="button" className="table-action" onClick={() => setSelectedEmployees(selectedEmployees.length === activeEmployees.length ? [] : activeEmployees.map((employee) => employee.id))}>{selectedEmployees.length === activeEmployees.length ? 'Desmarcar todos' : 'Selecionar todos'}</button></div><div className="safety-attendance-roster">{activeEmployees.map((employee) => <label key={employee.id}><input type="checkbox" checked={selectedEmployees.includes(employee.id)} onChange={(event) => setSelectedEmployees((current) => event.target.checked ? [...current, employee.id] : current.filter((id) => id !== employee.id))} /><span>{employee.name}<small>{employee.job_title || 'Cargo não informado'}</small></span></label>)}{!activeEmployees.length && <span className="employee-empty">Cadastre funcionários ativos para incluí-los na turma.</span>}</div></div>
       <div className="safety-form-footer"><span><ShieldCheck size={14} /> PDF com CPF e campo de assinatura</span><button className="blue-button" disabled={saving || !selectedEmployees.length}>{saving ? 'Salvando…' : 'Criar lista de presença'}</button></div>
     </form>}
-    {canView && <div className="safety-attendance-history">{lists.length ? lists.map((list) => <article key={list.id}><span className="safety-row-icon"><FileBadge2 size={17} /></span><div className="safety-row-main"><b>{list.course_name}</b><small>{[list.nr_code, `${dateText(list.course_start_date)} a ${dateText(list.course_end_date)}`, `${list.workload_hours} horas`, list.instructor_name].filter(Boolean).join(' · ')}</small></div><span className="safety-row-meta">{list.attendee_count} participante(s)</span><button className="table-action" onClick={() => void download(list)}><FileDown size={14} /> PDF / imprimir</button></article>) : <div className="employee-empty">As listas de presença criadas aparecerão aqui.</div>}</div>}
+    {canCreate && <SafetyAttendancePreview employees={employees.filter((employee) => selectedEmployees.includes(employee.id))} course={{ courseName, nrCode, company, session, draft }} />}{canView && <div className="safety-attendance-history">{lists.length ? lists.map((list) => <article key={list.id}><span className="safety-row-icon"><FileBadge2 size={17} /></span><div className="safety-row-main"><b>{list.course_name}</b><small>{[list.nr_code, `${dateText(list.course_start_date)} a ${dateText(list.course_end_date)}`, `${list.workload_hours} horas`, list.instructor_name].filter(Boolean).join(' · ')}</small></div><span className="safety-row-meta">{list.attendee_count} participante(s)</span><button className="table-action" onClick={() => void download(list)}><FileDown size={14} /> PDF / imprimir</button></article>) : <div className="employee-empty">As listas de presença criadas aparecerão aqui.</div>}</div>}
   </section>
 }

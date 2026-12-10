@@ -1002,3 +1002,24 @@ html, body, #root { width:100%; max-width:100%; overflow-x:clip; }
 .safety-attendance-history .table-action { display:flex; align-items:center; gap:5px; white-space:nowrap; }
 @media(max-width:900px){.safety-attendance-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.safety-attendance-roster{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.safety-attendance-form{padding-inline:15px}.safety-attendance-fields,.safety-attendance-roster{grid-template-columns:1fr}.safety-attendance-history article{flex-wrap:wrap;padding:10px 0}.safety-attendance-history .safety-row-main{min-width:calc(100% - 60px)}}
+.safety-attendance-content-field { display:block; margin:12px 0 0; }
+.safety-attendance-content-field textarea { width:100%; resize:vertical; border:1px solid #dce7dd; border-radius:8px; padding:10px; color:#385849; background:#fcfaf4; font:inherit; font-size:10px; line-height:1.5; }
+.safety-attendance-preview { margin:14px 19px 18px; padding:14px; border:1px solid #e7ece7; border-radius:10px; background:#f8faf8; }
+.safety-attendance-preview>p { margin:9px 0 0; color:#87978d; font-size:9px; }
+.safety-attendance-preview details { margin-top:8px; color:#657d6e; font-size:9px; }
+.safety-attendance-preview pre { max-height:140px; overflow:auto; white-space:pre-wrap; color:#52685a; font:inherit; line-height:1.5; }
+.safety-attendance-paper { position:relative; padding:28px 34px 24px; overflow:hidden; border:2px solid #1d3a54; outline:1px solid #c9820f; outline-offset:-7px; color:#122236; background:#fcfaf4; box-shadow:0 4px 14px #12223612; }
+.safety-attendance-paper-frame { position:absolute; inset:7px; border:1px solid #c9820f; pointer-events:none; }
+.safety-attendance-letterhead { position:relative; z-index:1; display:grid; grid-template-columns:minmax(100px,1fr) 2fr minmax(100px,1fr); align-items:center; gap:10px; min-height:45px; margin-bottom:10px; }
+.safety-attendance-letterhead>span { color:#1d3a54; font-size:9px; font-weight:700; }
+.safety-attendance-letterhead img { max-width:120px; max-height:42px; object-fit:contain; }
+.safety-attendance-letterhead h3 { margin:0; color:#122236; font-family:Georgia,serif; font-size:18px; text-align:center; }
+.safety-attendance-letterhead>b { color:#a66a06; font:600 10px monospace; text-align:right; }
+.safety-attendance-company { display:grid; gap:3px; color:#1d3a54; font-size:9px; text-align:center; }
+.safety-attendance-company small { color:#7a7264; font-size:8px; }
+.safety-attendance-meta { margin:11px 0 12px; color:#1d3a54; font-size:9px; line-height:1.55; text-align:center; }
+.safety-attendance-paper table { width:100%; border-collapse:collapse; font-size:8px; }
+.safety-attendance-paper th,.safety-attendance-paper td { padding:5px 6px; border:1px solid #c9c0a9; text-align:left; }
+.safety-attendance-paper th { color:#1d3a54; background:#fcfaf4; font-size:7px; }
+.safety-attendance-paper td:last-child { height:37px; }
+@media(max-width:760px){.safety-attendance-preview{margin-inline:15px;padding:8px}.safety-attendance-paper{padding:22px 14px 16px}.safety-attendance-letterhead{grid-template-columns:1fr 2fr 1fr;gap:4px}.safety-attendance-letterhead h3{font-size:12px}.safety-attendance-letterhead>span,.safety-attendance-letterhead>b{font-size:7px}.safety-attendance-paper table{font-size:7px}}
