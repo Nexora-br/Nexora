@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Award, CalendarDays, Clock3, Download, FileBadge2, Plus, RefreshCw, Search, ShieldCheck, X, UsersRound, FileDown } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Award, Download, FileBadge2, Plus, RefreshCw, ShieldCheck, X, UsersRound, FileDown } from 'lucide-react'
 import { API_URL } from './apiConfig'
 
 const nrOptions = [
@@ -13,7 +13,6 @@ const nrTitle = (code) => code === 'NR-33' ? 'CERTIFICADO DE CAPACITAÇÃO — N
 
 export function SafetyPage({ session, can, notify }) {
   const [employees, setEmployees] = useState([])
-  const [certificates, setCertificates] = useState([])
   const [attendanceLists, setAttendanceLists] = useState([])
   const [attendanceCompany, setAttendanceCompany] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -24,31 +23,24 @@ export function SafetyPage({ session, can, notify }) {
   const [showEmployeeForm, setShowEmployeeForm] = useState(false)
   const [employeeSaving, setEmployeeSaving] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [query, setQuery] = useState('')
   const headers = { Authorization: `Bearer ${session.token}` }
   const canViewCertificates = can('safety_certificates', 'view')
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try {
-      const [employeeResponse, certificateResponse, attendanceResponse, companyResponse] = await Promise.all([
+      const [employeeResponse, attendanceResponse, companyResponse] = await Promise.all([
         fetch(`${API_URL}/safety/employees`, { headers }),
-        canViewCertificates ? fetch(`${API_URL}/safety/certificates`, { headers }) : Promise.resolve(null),
         canViewCertificates ? fetch(`${API_URL}/safety/attendance-lists`, { headers }) : Promise.resolve(null),
         canViewCertificates ? fetch(`${API_URL}/safety/company`, { headers }) : Promise.resolve(null),
       ])
       const employeeRows = await employeeResponse.json()
       if (!employeeResponse.ok) throw new Error(employeeRows.error || 'Não foi possível carregar os funcionários.')
-      let certificateRows = []
-      if (certificateResponse) {
-        certificateRows = await certificateResponse.json()
-        if (!certificateResponse.ok) throw new Error(certificateRows.error || 'Não foi possível carregar os certificados.')
-      }
       let attendanceRows = []
       if (attendanceResponse) { attendanceRows = await attendanceResponse.json(); if (!attendanceResponse.ok) throw new Error(attendanceRows.error || 'Não foi possível carregar as listas de presença.') }
       const companyRows = companyResponse ? await companyResponse.json() : null
       if (companyResponse && !companyResponse.ok) throw new Error(companyRows.error || 'Não foi possível carregar os dados da empresa.')
-      setEmployees(employeeRows); setCertificates(certificateRows); setAttendanceLists(attendanceRows); setAttendanceCompany(companyRows)
+      setEmployees(employeeRows); setAttendanceLists(attendanceRows); setAttendanceCompany(companyRows)
       setSelectedEmployee((current) => current && employeeRows.some((item) => item.id === current) ? current : employeeRows[0]?.id || '')
     } catch (loadError) { setError(loadError.message || 'Não foi possível carregar os dados.') }
     setLoading(false)
@@ -65,27 +57,22 @@ export function SafetyPage({ session, can, notify }) {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ employee_id: selectedEmployee, certificates: selectedNrs.map((nr_code) => ({ nr_code, workload_hours: Number(courseDetails[nr_code]?.workload_hours), course_start_date: courseDetails[nr_code]?.course_start_date, course_end_date: courseDetails[nr_code]?.course_end_date, issue_date: courseDetails[nr_code]?.issue_date, expires_at: courseDetails[nr_code]?.expires_at || null })) }),
       })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error || 'Não foi possível emitir os certificados.')
-      setSelectedNrs([]); setCourseDetails({}); await load(); notify(`${result.length} certificado(s) emitido(s).`)
+      if (!response.ok) { const result = await response.json(); throw new Error(result.error || 'Não foi possível emitir os certificados.') }
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      const issuedCount = selectedNrs.length
+      anchor.href = url
+      anchor.download = `certificados-${employee?.name || 'funcionario'}.pdf`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '-')
+      anchor.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      setSelectedNrs([]); setCourseDetails({}); notify(`${issuedCount} certificado(s) baixado(s) em um PDF. Não foram salvos no sistema.`)
     } catch (saveError) { notify(saveError.message || 'Não foi possível emitir os certificados.') }
     setSaving(false)
   }
 
-  async function downloadCertificate(certificate) {
-    try {
-      const response = await fetch(`${API_URL}/safety/certificates/${certificate.id}/download`, { headers })
-      if (!response.ok) { const result = await response.json(); throw new Error(result.error || 'Não foi possível baixar o certificado.') }
-      const blob = await response.blob(); const url = URL.createObjectURL(blob); const anchor = document.createElement('a')
-      anchor.href = url; anchor.download = `certificado-${certificate.nr_code.toLowerCase()}-${certificate.id}.pdf`; anchor.click(); URL.revokeObjectURL(url)
-    } catch (downloadError) { notify(downloadError.message || 'Não foi possível baixar o certificado.') }
-  }
-
   const employee = employees.find((item) => item.id === selectedEmployee)
   const selectedNr = selectedNrs[0]
-  const filteredCertificates = useMemo(() => certificates.filter((item) => `${item.employee_name} ${item.nr_code} ${item.course_name}`.toLowerCase().includes(query.toLowerCase())), [certificates, query])
-  const validCertificates = certificates.filter((item) => !item.expires_at || item.expires_at.slice(0, 10) >= today()).length
-  const expiredCertificates = certificates.length - validCertificates
   const selectedInfo = nrOptions.find(([code]) => code === selectedNr)
   const updateCourse = (code, field, value) => setCourseDetails((current) => ({ ...current, [code]: { ...current[code], [field]: value } }))
 
@@ -105,12 +92,6 @@ export function SafetyPage({ session, can, notify }) {
     <div className="section-heading"><div><span className="section-kicker">SAÚDE E SEGURANÇA DO TRABALHO</span><h1>Certificados</h1><p>Emita, consulte e baixe certificados de treinamento dos funcionários.</p></div><button className="outline-button" onClick={load}><RefreshCw size={15} /> Atualizar</button></div>
     {error && <div className="data-state" role="alert">{error}<button className="blue-button" onClick={load}>Tentar novamente</button></div>}
 
-    <div className="safety-summary">
-      <div><span className="safety-stat-icon"><FileBadge2 size={17} /></span><span>Certificados emitidos</span><strong>{certificates.length}</strong></div>
-      <div><span className="safety-stat-icon"><ShieldCheck size={17} /></span><span>Dentro da validade</span><strong>{validCertificates}</strong></div>
-      <div><span className="safety-stat-icon warning"><CalendarDays size={17} /></span><span>Vencidos</span><strong>{expiredCertificates}</strong></div>
-    </div>
-
     {can('safety_certificates', 'create') && <div className="safety-workspace">
       <form className="panel safety-form" onSubmit={issueCertificates}>
         <div className="safety-panel-heading"><div><h2>Emitir certificado</h2><p>Os dados da pessoa e da empresa são preenchidos a partir dos cadastros.</p></div><span className="safety-heading-icon"><Award size={18} /></span></div>
@@ -122,7 +103,7 @@ export function SafetyPage({ session, can, notify }) {
         </div>
         <div className="safety-nr-heading"><strong>Normas regulamentadoras</strong><span>Selecione uma ou mais normas e informe a carga horária de cada treinamento.</span></div>
         <div className="safety-nr-list">{nrOptions.map(([code, label]) => <div className={`safety-nr-option ${selectedNrs.includes(code) ? 'selected' : ''}`} key={code}><label className="safety-nr-choice"><input type="checkbox" checked={selectedNrs.includes(code)} onChange={(event) => { setSelectedNrs((current) => event.target.checked ? [...current, code] : current.filter((item) => item !== code)); if (event.target.checked) setCourseDetails((current) => ({ ...current, [code]: { course_start_date: today(), course_end_date: today(), issue_date: today(), expires_at: '', workload_hours: '' } })) }} /><span><b>{code}</b><small>{label}</small></span></label>{selectedNrs.includes(code) && <div className="safety-course-fields"><label className="field"><span>Início do curso</span><input type="date" required value={courseDetails[code]?.course_start_date || ''} onChange={(event) => updateCourse(code, 'course_start_date', event.target.value)} /></label><label className="field"><span>Fim do curso</span><input type="date" required min={courseDetails[code]?.course_start_date} value={courseDetails[code]?.course_end_date || ''} onChange={(event) => updateCourse(code, 'course_end_date', event.target.value)} /></label><label className="field"><span>Emissão</span><input type="date" required value={courseDetails[code]?.issue_date || ''} onChange={(event) => updateCourse(code, 'issue_date', event.target.value)} /></label><label className="field"><span>Validade (opcional)</span><input type="date" min={courseDetails[code]?.issue_date} value={courseDetails[code]?.expires_at || ''} onChange={(event) => updateCourse(code, 'expires_at', event.target.value)} /></label><label className="field safety-hours-field"><span>Carga horária</span><input className="safety-hours" type="number" min="0.5" max="1000" step="0.5" required placeholder="Horas" value={courseDetails[code]?.workload_hours || ''} onChange={(event) => updateCourse(code, 'workload_hours', event.target.value)} /></label></div>}</div>)}</div>
-        <div className="safety-form-footer"><span><ShieldCheck size={14} /> Salvo no cadastro do funcionário</span><button className="blue-button" disabled={saving || loading || !employees.length}>{saving ? 'Emitindo...' : `Emitir ${selectedNrs.length || ''} certificado(s)`}</button></div>
+        <div className="safety-form-footer"><span><Download size={14} /> O PDF será baixado no seu computador e não ficará salvo no sistema.</span><button className="blue-button" disabled={saving || loading || !employees.length}>{saving ? 'Gerando PDF…' : `Baixar ${selectedNrs.length || ''} certificado(s)`}</button></div>
       </form>
 
       <aside className="safety-preview-wrap"><div className="safety-preview-label"><span>PRÉVIA DO MODELO</span><small>Certificado A4 paisagem</small></div><div className="safety-certificate-preview"><div className="safety-cert-frame"><div className="safety-cert-top"><span className="safety-cert-nr">{selectedNr || 'NR —'}</span></div><div className="safety-cert-center"><span className="safety-cert-overline">CERTIFICADO DE CONCLUSÃO</span><h2>{nrTitle(selectedNr || '')}</h2><p>Certificamos que</p><strong>{employee?.name || 'Nome do funcionário'}</strong><div className="safety-cert-rule" /><p>concluiu com aproveitamento o treinamento de</p><b>{selectedInfo?.[1] || 'Norma regulamentadora'}</b></div><div className="safety-cert-bottom"><span><i />Instrutor responsável</span><span><i />Empresa</span></div></div></div><p className="safety-preview-note">O PDF inclui período do curso, carga horária, data de emissão e validade de cada certificado.</p></aside>
@@ -132,7 +113,6 @@ export function SafetyPage({ session, can, notify }) {
 
     {showEmployeeForm && <div className="modal-bg" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowEmployeeForm(false) }}><form className="modal safety-quick-employee" onSubmit={createEmployee}><div className="safety-quick-heading"><div><h3>Novo funcionário</h3><p>Cadastre os dados principais e continue a emissão.</p></div><button type="button" aria-label="Fechar" onClick={() => setShowEmployeeForm(false)}><X size={17} /></button></div><label className="field"><span>Nome completo</span><input name="name" required maxLength="160" autoFocus /></label><div className="safety-quick-grid"><label className="field"><span>CPF (opcional)</span><input name="document" maxLength="20" /></label><label className="field"><span>Cargo (opcional)</span><input name="job_title" /></label><label className="field"><span>Setor (opcional)</span><input name="department" /></label></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowEmployeeForm(false)}>Cancelar</button><button className="blue-button" disabled={employeeSaving}>{employeeSaving ? 'Salvando…' : 'Cadastrar e selecionar'}</button></div></form></div>}
 
-    {canViewCertificates && <section className="panel safety-history"><div className="safety-panel-heading"><div><h2>Histórico de certificados</h2><p>Documentos emitidos para os funcionários da empresa.</p></div><label className="safety-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar pessoa ou NR" /></label></div>{loading ? <div className="employee-empty">Carregando certificados…</div> : !filteredCertificates.length ? <div className="employee-empty">{certificates.length ? 'Nenhum certificado corresponde à busca.' : 'Os certificados emitidos aparecerão aqui.'}</div> : <div className="safety-certificate-list">{filteredCertificates.map((item) => <article className="safety-certificate-row" key={item.id}><span className="safety-row-icon"><FileBadge2 size={17} /></span><div className="safety-row-main"><b>{item.employee_name}</b><small>{item.course_name} · Curso {dateText(item.course_start_date || item.issue_date)} a {dateText(item.course_end_date || item.issue_date)}</small></div><span className="safety-nr-badge">{item.nr_code}</span><span className="safety-row-meta"><Clock3 size={13} /> {item.workload_hours}h</span><span className="safety-row-meta">Emitido em {dateText(item.issue_date)}</span><em className={`status ${item.expires_at && item.expires_at.slice(0, 10) < today() ? 'red' : 'green'}`}>{item.expires_at && item.expires_at.slice(0, 10) < today() ? 'Vencido' : item.expires_at ? `Válido até ${dateText(item.expires_at)}` : 'Sem vencimento'}</em><button className="table-action" onClick={() => downloadCertificate(item)}><Download size={14} /> PDF</button></article>)}</div>}</section>}
   </div>
 }
 

@@ -16,9 +16,63 @@ const nrCatalog = [
 const catalog = new Map(nrCatalog)
 const monthNames = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 const dateLong = (value) => { const [year, month, day] = String(value || '').slice(0, 10).split('-').map(Number); return `${day} de ${monthNames[month - 1]} de ${year}` }
-function companySite(company) { const address = [company.address, company.address_number, company.district].filter(Boolean).join(', '); const city = [company.city, company.state].filter(Boolean).join('/'); const detail = [address, city].filter(Boolean).join(' - '); return detail ? `${company.trade_name} - ${detail}` : company.trade_name }
+function companySite(company) { const companyName = company.trade_name || company.company_name || company.legal_name; const address = [company.address, company.address_number, company.district].filter(Boolean).join(', '); const city = [company.city, company.state].filter(Boolean).join('/'); const detail = [address, city].filter(Boolean).join(' - '); return detail ? `${companyName} - ${detail}` : companyName }
 function drawCenteredFit(pdf, value, x, y, width, maxSize = 15, minSize = 9) { let size = maxSize; pdf.font('Helvetica-Bold'); while (size > minSize && pdf.widthOfString(value, { size }) > width - 8) size -= 0.5; pdf.fontSize(size).text(value, x, y, { width, align: 'center', lineBreak: false }) }
 const validDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`))
+
+function buildCertificatePdf(certificates) {
+  return new Promise((resolve, reject) => {
+    const pdf = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 0, autoFirstPage: false })
+    const chunks = []
+    pdf.on('data', (chunk) => chunks.push(chunk))
+    pdf.on('end', () => resolve(Buffer.concat(chunks)))
+    pdf.on('error', reject)
+    for (const certificate of certificates) {
+      pdf.addPage({ size: 'A4', layout: 'landscape', margin: 0 })
+      const pageWidth = pdf.page.width
+      const pageHeight = pdf.page.height
+      const forest = '#285b49'
+      const gold = '#b47b25'
+      const ink = '#18342d'
+      const muted = '#64766d'
+      const company = certificate.company_name || certificate.legal_name
+      const fullDate = dateLong(certificate.issue_date)
+      const site = companySite(certificate)
+      const title = certificate.nr_code === 'NR-33' ? 'CERTIFICADO DE CAPACITAÇÃO — NR-33' : certificate.nr_code === 'NR-35' ? 'CERTIFICADO DE CAPACITAÇÃO — NR-35' : 'CERTIFICADO DE TREINAMENTO'
+      const margin = 24
+      pdf.rect(0, 0, pageWidth, pageHeight).fill('#fcfaf4')
+      pdf.lineWidth(2.3).strokeColor(forest).rect(margin, margin, pageWidth - margin * 2, pageHeight - margin * 2).stroke()
+      pdf.lineWidth(0.8).strokeColor(gold).rect(margin + 8, margin + 8, pageWidth - (margin + 8) * 2, pageHeight - (margin + 8) * 2).stroke()
+      pdf.lineWidth(0.45).strokeColor('#b7c5b9').rect(margin + 13, margin + 13, pageWidth - (margin + 13) * 2, pageHeight - (margin + 13) * 2).stroke()
+      const corners = [[42, 42, 1, 1], [pageWidth - 42, 42, -1, 1], [42, pageHeight - 42, 1, -1], [pageWidth - 42, pageHeight - 42, -1, -1]]
+      pdf.lineWidth(1.5).strokeColor(gold)
+      for (const [x, y, dx, dy] of corners) pdf.moveTo(x, y + dy * 17).lineTo(x, y).lineTo(x + dx * 17, y).stroke()
+      pdf.font('Helvetica-Bold').fontSize(10).fillColor(gold).text(certificate.nr_code, 0, 51, { width: pageWidth, align: 'center', characterSpacing: 1.5 })
+      pdf.font('Helvetica-Bold').fontSize(8).fillColor(muted).text('CERTIFICADO DE CONCLUSÃO', 0, 75, { width: pageWidth, align: 'center', characterSpacing: 2 })
+      drawCenteredFit(pdf, title, 55, 94, pageWidth - 110, 23, 15)
+      pdf.font('Helvetica').fontSize(12).fillColor(muted).text('Certificamos que', 0, 141, { width: pageWidth, align: 'center' })
+      drawCenteredFit(pdf, certificate.employee_name, 54, 163, pageWidth - 108, 32, 20)
+      pdf.font('Helvetica').fontSize(10).fillColor(muted).text(`CPF ${certificate.employee_document || 'não informado'}`, 0, 201, { width: pageWidth, align: 'center' })
+      pdf.moveTo(pageWidth * 0.32, 221).lineTo(pageWidth * 0.68, 221).lineWidth(0.7).strokeColor('#d8c69f').stroke()
+      const period = certificate.course_start_date && certificate.course_end_date ? `${dateLong(certificate.course_start_date)} a ${dateLong(certificate.course_end_date)}` : fullDate
+      const paragraph = `concluiu com aproveitamento o treinamento de ${certificate.course_name}, em conformidade com a ${certificate.nr_code}, com carga horária de ${certificate.workload_hours} horas. O curso ocorreu no período de ${period}${site ? `, nas dependências de ${site}` : ''}.`
+      pdf.font('Helvetica').fontSize(12).fillColor(ink).text(paragraph, 105, 237, { width: pageWidth - 210, align: 'center', lineGap: 5 })
+      pdf.font('Helvetica').fontSize(10).fillColor(muted).text(`Emitido em ${fullDate}${certificate.expires_at ? `  •  Válido até ${dateLong(certificate.expires_at)}` : ''}`, 0, 330, { width: pageWidth, align: 'center' })
+      const signatureY = 424
+      const signatureWidth = 180
+      const signatureGap = 48
+      const signatureLeft = (pageWidth - signatureWidth * 2 - signatureGap) / 2
+      pdf.moveTo(signatureLeft, signatureY).lineTo(signatureLeft + signatureWidth, signatureY).lineWidth(0.75).strokeColor('#72867a').stroke()
+      pdf.moveTo(signatureLeft + signatureWidth + signatureGap, signatureY).lineTo(signatureLeft + signatureWidth * 2 + signatureGap, signatureY).stroke()
+      pdf.font('Helvetica-Bold').fontSize(9).fillColor(ink).text(certificate.instructor_name, signatureLeft, signatureY + 9, { width: signatureWidth, align: 'center' })
+      pdf.font('Helvetica').fontSize(8).fillColor(muted).text('Instrutor(a) responsável', signatureLeft, signatureY + 22, { width: signatureWidth, align: 'center' })
+      pdf.font('Helvetica-Bold').fontSize(9).fillColor(ink).text(company, signatureLeft + signatureWidth + signatureGap, signatureY + 9, { width: signatureWidth, align: 'center' })
+      pdf.font('Helvetica').fontSize(8).fillColor(muted).text('Empresa', signatureLeft + signatureWidth + signatureGap, signatureY + 22, { width: signatureWidth, align: 'center' })
+      pdf.font('Helvetica').fontSize(8).fillColor(gold).text(`${certificate.nr_code}   •   ${certificate.workload_hours} HORAS`, 0, pageHeight - 45, { width: pageWidth, align: 'center', characterSpacing: 1.2 })
+    }
+    pdf.end()
+  })
+}
 
 function createSafetyRoutes({ db, auth, requirePermission, audit }) {
   const router = express.Router()
@@ -197,10 +251,9 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
     const fallbackExpiresAt = request.body?.expires_at ? String(request.body.expires_at) : null
     const technicalEmployee = await db.get("SELECT name FROM employees WHERE company_id = ? AND status = 'ATIVO' AND LOWER(COALESCE(job_title, '')) LIKE '%seguran%' ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END, name LIMIT 1", [request.user.company_id, request.user.id])
     const instructorName = String(technicalEmployee?.name || request.user.name || '').trim().slice(0, 160)
-    const instructorRegistration = null
     const certificates = Array.isArray(request.body?.certificates) ? request.body.certificates : []
     if (!employeeId || !instructorName || !certificates.length || certificates.length > nrCatalog.length) return response.status(400).json({ error: 'Confira o funcionário e as NRs selecionadas.' })
-    const employee = await db.get('SELECT id, name FROM employees WHERE id = ? AND company_id = ?', [employeeId, request.user.company_id])
+    const employee = await db.get('SELECT id, name, document FROM employees WHERE id = ? AND company_id = ?', [employeeId, request.user.company_id])
     if (!employee) return response.status(404).json({ error: 'Funcionário não encontrado nesta empresa.' })
     const unique = new Set()
     const items = []
@@ -214,21 +267,18 @@ function createSafetyRoutes({ db, auth, requirePermission, audit }) {
       const expiresAt = item?.expires_at ? String(item.expires_at) : fallbackExpiresAt
       if (!courseName || unique.has(nrCode) || !validDate(courseStartDate) || !validDate(courseEndDate) || courseStartDate > courseEndDate || !validDate(issueDate) || issueDate < courseEndDate || (expiresAt && (!validDate(expiresAt) || expiresAt < issueDate)) || !Number.isFinite(hours) || hours <= 0 || hours > 1000) return response.status(400).json({ error: 'Confira o período, a emissão, a validade e a carga horária de cada certificado.' })
       unique.add(nrCode)
-      items.push({ nrCode, courseName, hours, courseStartDate, courseEndDate, issueDate, expiresAt, content: courseName })
+      items.push({ nrCode, courseName, hours, courseStartDate, courseEndDate, issueDate, expiresAt })
     }
     try {
-      const created = []
-      await db.transaction(async () => {
-        let certificateFolder = await db.get('SELECT id FROM employee_document_folders WHERE employee_id = ? AND company_id = ? AND name = ? AND parent_id IS NULL', [employee.id, request.user.company_id, 'Certificados'])
-        if (!certificateFolder) { const folderId = require('crypto').randomUUID(); await db.run('INSERT INTO employee_document_folders (id, company_id, employee_id, parent_id, name, created_by) VALUES (?, ?, ?, NULL, ?, ?)', [folderId, request.user.company_id, employee.id, 'Certificados', request.user.id]); certificateFolder = { id: folderId } }
-        for (const item of items) {
-          const id = require('crypto').randomUUID()
-          await db.run('INSERT INTO safety_certificates (id, company_id, employee_id, nr_code, course_name, workload_hours, course_start_date, course_end_date, issue_date, expires_at, instructor_name, instructor_registration, content, issued_by, folder_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, request.user.company_id, employee.id, item.nrCode, item.courseName, item.hours, item.courseStartDate, item.courseEndDate, item.issueDate, item.expiresAt, instructorName, instructorRegistration, item.content, request.user.id, certificateFolder.id])
-          created.push(await db.get('SELECT c.*, e.name AS employee_name, e.document AS employee_document FROM safety_certificates c JOIN employees e ON e.id = c.employee_id AND e.company_id = c.company_id WHERE c.id = ? AND c.company_id = ?', [id, request.user.company_id]))
-        }
-      })
-      await audit(request.user, 'EMITIR_CERTIFICADOS', 'SEGURANCA', employee.id, null, { certificates: created.map(({ id, nr_code }) => ({ id, nr_code })) })
-      response.status(201).json(created)
+      const company = await db.get('SELECT trade_name AS company_name, legal_name, address, address_number, district, city, state FROM companies WHERE id = ?', [request.user.company_id])
+      if (!company) return response.status(404).json({ error: 'Empresa não encontrada.' })
+      const generated = items.map((item) => ({ ...item, nr_code: item.nrCode, course_name: item.courseName, workload_hours: item.hours, course_start_date: item.courseStartDate, course_end_date: item.courseEndDate, issue_date: item.issueDate, expires_at: item.expiresAt, employee_name: employee.name, employee_document: employee.document, instructor_name: instructorName, ...company }))
+      const pdf = await buildCertificatePdf(generated)
+      const safeEmployeeName = employee.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase()
+      response.setHeader('Content-Type', 'application/pdf')
+      response.setHeader('Content-Disposition', `attachment; filename="certificados-${safeEmployeeName}.pdf"`)
+      response.setHeader('Cache-Control', 'private, no-store')
+      response.send(pdf)
     } catch (error) { console.error(error); response.status(500).json({ error: 'Não foi possível emitir os certificados.' }) }
   })
 
